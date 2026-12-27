@@ -1,0 +1,91 @@
+"""What the app remembers between runs, in one SQLite file."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sorted (
+    msgid INTEGER PRIMARY KEY, sender TEXT, subject TEXT, type TEXT, importance TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS corrections (
+    msgid INTEGER PRIMARY KEY, sender TEXT, subject TEXT, type TEXT, importance TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS senders (
+    address TEXT PRIMARY KEY, name TEXT, status TEXT, detail TEXT, received INTEGER, opened INTEGER, at REAL);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+# Sender statuses. The first three are final until the user changes their mind.
+KEEP = "keep"
+UNSUBSCRIBED = "unsubscribed"
+MANUAL = "manual"  # needs a person to open a link
+SUGGESTED = "suggested"
+IN_USE = "in_use"
+FAILED = "failed"
+
+
+class State:
+    def __init__(self, path: Path | str):
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+
+    def close(self) -> None:
+        self.db.close()
+
+    def get_meta(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
+
+    def is_sorted(self, msgid: int) -> bool:
+        return self.db.execute("SELECT 1 FROM sorted WHERE msgid = ?", (msgid,)).fetchone() is not None
+
+    def record_sorted(self, msgid: int, sender: str, subject: str, type_: str, importance: str) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO sorted VALUES (?, ?, ?, ?, ?, ?)",
+                (msgid, sender, subject, type_, importance, time.time()),
+            )
+
+    def verdict(self, msgid: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM sorted WHERE msgid = ?", (msgid,)).fetchone()
+
+    def record_correction(self, msgid: int, type_: str, importance: str) -> None:
+        """The user changed our labels in Gmail: remember it, and stop treating it as a difference."""
+        row = self.verdict(msgid)
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO corrections VALUES (?, ?, ?, ?, ?, ?)",
+                (msgid, row["sender"], row["subject"], type_, importance, time.time()),
+            )
+            self.db.execute(
+                "UPDATE sorted SET type = ?, importance = ? WHERE msgid = ?", (type_, importance, msgid)
+            )
+
+    def corrections(self, limit: int = 30) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM corrections ORDER BY at DESC LIMIT ?", (limit,)).fetchall()
+
+    def sender(self, address: str) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM senders WHERE address = ?", (address,)).fetchone()
+
+    def senders(self, status: str) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT * FROM senders WHERE status = ? ORDER BY received DESC", (status,)
+        ).fetchall()
+
+    def set_sender(
+        self, address: str, status: str, *, name: str = "", detail: str = "", received: int = 0, opened: int = 0
+    ) -> None:
+        old = self.sender(address)
+        if old:
+            name, received, opened = name or old["name"], received or old["received"], opened or old["opened"]
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO senders VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (address, name, status, detail, received, opened, time.time()),
+            )

@@ -1,0 +1,146 @@
+"""One daily run: learn from corrections, sort new mail, handle unsubscribes."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections import Counter
+
+from . import state as st
+from .classify import IMPORTANCE, TYPES, classify
+from .config import Config
+from .mailbox import INBOX, Mailbox, Meta
+from .state import State
+from .unsubscribe import count_senders, evidence_of_use, is_unread_sender, unsubscribe
+
+log = logging.getLogger("email_sorter")
+
+SUGGESTED = "Unsubscribe/1 Suggested"
+DO_IT = "Unsubscribe/2 Do it"
+NEVER = "Unsubscribe/3 Never"
+NOISE = "4 Noise"
+
+MAX_SCAN = 5000  # newest emails to count senders in
+RECHECK_DAYS = 30  # look again at a sender that was in use
+
+ALL_LABELS = [f"Type/{t}" for t in TYPES] + [f"Priority/{i}" for i in IMPORTANCE] + [SUGGESTED, DO_IT, NEVER]
+
+
+def is_due(state: State, hours: float, now: float | None = None) -> bool:
+    last = state.get_meta("last_success")
+    return last is None or (now or time.time()) - float(last) >= hours * 3600
+
+
+def labels_to_verdict(labels: set[str]) -> tuple[str, str] | None:
+    """The type and importance shown in Gmail, if there is exactly one of each."""
+    types = [t for t in TYPES if f"Type/{t}" in labels]
+    levels = [i for i in IMPORTANCE if f"Priority/{i}" in labels]
+    return (types[0], levels[0]) if len(types) == len(levels) == 1 else None
+
+
+def learn(metas: list[Meta], state: State) -> int:
+    learned = 0
+    for meta in metas:
+        row = state.verdict(meta.msgid)
+        shown = labels_to_verdict(meta.labels)
+        if row and shown and shown != (row["type"], row["importance"]):
+            state.record_correction(meta.msgid, *shown)
+            learned += 1
+    return learned
+
+
+def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = False, ask=None) -> Counter:
+    metas = box.meta(box.search(f"newer_than:{config.run.lookback_days}d"))
+    learned = 0 if dry_run else learn(metas, state)
+    if learned:
+        log.info("Learned from %d label changes you made", learned)
+    new = [m.uid for m in metas if INBOX in m.labels and not state.is_sorted(m.msgid)]
+    messages = box.messages(sorted(new, reverse=True)[: config.run.max_emails])
+    log.info("%d new emails, sorting %d", len(new), len(messages))
+
+    counts: Counter = Counter()
+    for message, type_, importance in classify(messages, config.ai, config.about_me, state.corrections(), ask):
+        counts[importance] += 1
+        if dry_run:
+            log.info("%-15s %-11s %s | %s", importance, type_, message.sender, message.subject)
+            continue
+        box.add_labels(message.uid, [f"Type/{type_}", f"Priority/{importance}"])
+        state.record_sorted(message.msgid, message.sender, message.subject, type_, importance)
+        if config.run.archive_noise and importance == NOISE:
+            box.remove_labels(message.uid, [INBOX])
+    return counts
+
+
+def unsubscribe_from(box: Mailbox, state: State, config: Config, password: str, address: str) -> str:
+    """Unsubscribe using the sender's newest email. Returns the sender's new status."""
+    uids = box.search(f"from:{address}")
+    message = box.messages(uids[-1:])[0] if uids else None
+    if message is None or message.sender != address:
+        state.set_sender(address, st.FAILED, detail="none of their emails could be found")
+        return st.FAILED
+    result = unsubscribe(message, config.email, password)
+    status = {"done": st.UNSUBSCRIBED, "manual": st.MANUAL, "failed": st.FAILED}[result.status]
+    state.set_sender(address, status, name=message.name, detail=result.detail)
+    log.info("%s: %s (%s)", address, status, result.detail)
+    return status
+
+
+def apply_choices(box: Mailbox, state: State, config: Config, password: str) -> None:
+    """Act on the labels the user put on emails in Gmail."""
+    for label, wanted in ((NEVER, st.KEEP), (DO_IT, st.UNSUBSCRIBED)):
+        handled = {config.email.lower()}  # labelling a conversation also labels your own replies
+        for message in box.messages(box.search(f'label:"{label}"')):
+            if message.sender in handled:
+                pass
+            elif wanted == st.KEEP:
+                state.set_sender(message.sender, st.KEEP, name=message.name, detail="you said never")
+            else:
+                known = state.sender(message.sender)
+                if not known or known["status"] != st.UNSUBSCRIBED:
+                    unsubscribe_from(box, state, config, password, message.sender)
+            handled.add(message.sender)
+            box.remove_labels(message.uid, [label, SUGGESTED])
+
+
+def _settled(state: State, address: str) -> bool:
+    row = state.sender(address)
+    if row is None:
+        return False
+    if row["status"] == st.IN_USE:
+        return time.time() - row["at"] < RECHECK_DAYS * 86400
+    return True
+
+
+def find_unused(box: Mailbox, state: State, config: Config, password: str) -> int:
+    settings = config.unsubscribe
+    uids = box.search(f"newer_than:{settings.window_days}d -in:sent")
+    stats = count_senders(box.sender_lines(uids[-MAX_SCAN:]))
+    unread = [s for s in stats if is_unread_sender(s, settings) and not _settled(state, s.address)]
+    found = 0
+    for sender in unread[: settings.max_senders_per_run]:
+        used = evidence_of_use(box, sender.address)
+        details = dict(name=sender.name, received=sender.received, opened=sender.opened)
+        if used:
+            state.set_sender(sender.address, st.IN_USE, detail=used, **details)
+            continue
+        found += 1
+        state.set_sender(sender.address, st.SUGGESTED, detail="never opened, no sign you use it", **details)
+        if settings.mode == "auto":
+            unsubscribe_from(box, state, config, password, sender.address)
+        else:
+            box.add_labels(sender.latest_uid, [SUGGESTED])
+    return found
+
+
+def run(box: Mailbox, state: State, config: Config, password: str, *, dry_run: bool = False, ask=None) -> None:
+    if dry_run:
+        sort_mail(box, state, config, dry_run=True, ask=ask)
+        return
+    box.create_labels(ALL_LABELS)
+    if config.unsubscribe.mode != "off":
+        apply_choices(box, state, config, password)
+    counts = sort_mail(box, state, config, ask=ask)
+    log.info("Sorted: %s", ", ".join(f"{n} {level}" for level, n in sorted(counts.items())) or "nothing new")
+    if config.unsubscribe.mode != "off":
+        log.info("%d unused senders found", find_unused(box, state, config, password))
+    state.set_meta("last_success", str(time.time()))

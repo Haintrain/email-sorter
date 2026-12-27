@@ -1,0 +1,283 @@
+"""Gmail over IMAP, using Google's IMAP extensions for search, labels and message ids."""
+
+from __future__ import annotations
+
+import email
+import email.policy
+import imaplib
+import re
+from dataclasses import dataclass
+from email.message import EmailMessage
+from email.utils import parseaddr
+from html.parser import HTMLParser
+
+INBOX = "\\Inbox"
+BODY_LIMIT = 60_000  # bytes of each message to download: enough for headers and the opening text
+
+
+class MailError(Exception):
+    pass
+
+
+@dataclass
+class Meta:
+    uid: int
+    msgid: int
+    labels: set[str]
+    seen: bool
+
+
+@dataclass
+class Message(Meta):
+    sender: str = ""
+    name: str = ""
+    subject: str = ""
+    date: str = ""
+    text: str = ""
+    unsubscribe: str = ""
+    unsubscribe_post: str = ""
+    authenticated: bool = False
+
+
+@dataclass
+class SenderLine:
+    """The little that is needed to count mail per sender."""
+
+    uid: int
+    sender: str
+    name: str
+    seen: bool
+    can_unsubscribe: bool
+
+
+def quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+# --- parsing -----------------------------------------------------------------------------------
+
+
+class _TextExtractor(HTMLParser):
+    SKIP = {"style", "script", "title", "head"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skipping = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skipping += 1
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self.skipping:
+            self.skipping -= 1
+
+    def handle_data(self, data):
+        if not self.skipping:
+            self.parts.append(data)
+
+
+# Characters that marketing mail uses to pad its preview text.
+_INVISIBLE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+
+
+def clean(text: str) -> str:
+    return re.sub(r"\s+", " ", _INVISIBLE.sub("", text)).strip()
+
+
+def _part_text(part) -> str:
+    payload = part.get_payload(decode=True) or b""
+    charset = part.get_content_charset() or "utf-8"
+    try:
+        return payload.decode(charset, "replace")
+    except LookupError:
+        return payload.decode("utf-8", "replace")
+
+
+def body_text(message: EmailMessage) -> str:
+    plain = html = ""
+    for part in message.walk():
+        kind = part.get_content_type()
+        if kind == "text/plain" and not plain:
+            plain = clean(_part_text(part))
+        elif kind == "text/html" and not html:
+            extractor = _TextExtractor()
+            extractor.feed(_part_text(part))
+            html = clean(" ".join(extractor.parts))
+    return plain or html
+
+
+def _header(message: EmailMessage, name: str) -> str:
+    try:
+        return clean(str(message.get(name, "")))
+    except Exception:  # the standard library raises many different errors on malformed headers
+        return ""
+
+
+def _is_authenticated(message: EmailMessage) -> bool:
+    """Gmail puts its own verdict first, above anything the sender wrote."""
+    result = _header(message, "Authentication-Results").lower()
+    return result.startswith("mx.google.com") and ("dkim=pass" in result or "dmarc=pass" in result)
+
+
+def parse_message(meta: Meta, raw: bytes) -> Message:
+    parsed = email.message_from_bytes(raw, policy=email.policy.default)
+    name, address = parseaddr(_header(parsed, "From"))
+    return Message(
+        uid=meta.uid,
+        msgid=meta.msgid,
+        labels=meta.labels,
+        seen=meta.seen,
+        sender=address.lower(),
+        name=name,
+        subject=_header(parsed, "Subject"),
+        date=_header(parsed, "Date"),
+        text=body_text(parsed),
+        unsubscribe=_header(parsed, "List-Unsubscribe"),
+        unsubscribe_post=_header(parsed, "List-Unsubscribe-Post"),
+        authenticated=_is_authenticated(parsed),
+    )
+
+
+def group_fetch(data: list) -> list[tuple[bytes, bytes]]:
+    """Turn imaplib's flat FETCH reply into (attributes, literal) per message."""
+    records: list[list[bytes]] = []
+    for item in data:
+        head, literal = (item[0], item[1]) if isinstance(item, tuple) else (item, b"")
+        if head is None:
+            continue
+        if re.match(rb"\d+ \(", head):
+            records.append([head, literal])
+        elif records:
+            records[-1][0] += b" " + head
+            records[-1][1] += literal
+    return [(head, literal) for head, literal in records]
+
+
+def parse_labels(head: bytes) -> set[str]:
+    start = head.find(b"X-GM-LABELS (")
+    if start < 0:
+        return set()
+    text = head[start + len(b"X-GM-LABELS (") :].decode("ascii", "replace")
+    labels = set()
+    for match in re.finditer(r'"((?:[^"\\]|\\.)*)"|([^\s()"]+)|(\))', text):
+        if match.group(3):
+            break
+        if match.group(1) is not None:
+            labels.add(re.sub(r"\\(.)", r"\1", match.group(1)))
+        else:
+            labels.add(match.group(2))
+    return labels
+
+
+def parse_meta(head: bytes) -> Meta:
+    def number(name: bytes) -> int:
+        match = re.search(rb"\b" + name + rb" (\d+)", head)
+        return int(match.group(1)) if match else 0
+
+    flags = re.search(rb"FLAGS \(([^)]*)\)", head)
+    return Meta(
+        uid=number(b"UID"),
+        msgid=number(b"X-GM-MSGID"),
+        labels=parse_labels(head),
+        seen=bool(flags and b"\\Seen" in flags.group(1)),
+    )
+
+
+def _chunks(items: list, size: int):
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+# --- connection --------------------------------------------------------------------------------
+
+
+class Mailbox:
+    """The "All Mail" folder. Reading here never marks anything as read."""
+
+    def __init__(self, conn: imaplib.IMAP4):
+        self.conn = conn
+
+    @classmethod
+    def connect(cls, address: str, password: str) -> Mailbox:
+        conn = imaplib.IMAP4_SSL("imap.gmail.com", timeout=60)
+        try:
+            conn.login(address, password)
+        except imaplib.IMAP4.error as e:
+            raise MailError(
+                "Gmail refused the sign-in. Make a new app password at "
+                "https://myaccount.google.com/apppasswords and run: email-sorter setup"
+            ) from e
+        box = cls(conn)
+        box._ok(conn.select(quote(box._all_mail())))
+        return box
+
+    def __enter__(self) -> Mailbox:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        try:
+            self.conn.logout()
+        except (imaplib.IMAP4.error, OSError):
+            pass
+
+    @staticmethod
+    def _ok(reply):
+        status, data = reply
+        if status != "OK":
+            raise MailError(f"Gmail answered {status}: {data!r}")
+        return data
+
+    def _all_mail(self) -> str:
+        for line in self._ok(self.conn.list()):
+            match = re.match(rb'\(([^)]*)\) "[^"]*" "?(.*?)"?$', line or b"")
+            if match and b"\\All" in match.group(1):
+                return match.group(2).decode("ascii")
+        raise MailError(
+            'Gmail is hiding "All Mail" from apps. In Gmail settings, under Labels, tick "Show in IMAP" for All Mail.'
+        )
+
+    def search(self, query: str) -> list[int]:
+        """Message uids for a Gmail search, oldest first. Spam and trash are never included."""
+        data = self._ok(self.conn.uid("SEARCH", "X-GM-RAW", quote(query)))
+        return [int(uid) for uid in (data[0] or b"").split()]
+
+    def _fetch(self, uids: list[int], items: str, chunk: int) -> list[tuple[bytes, bytes]]:
+        records = []
+        for part in _chunks(uids, chunk):
+            records += group_fetch(self._ok(self.conn.uid("FETCH", ",".join(map(str, part)), f"({items})")))
+        return records
+
+    def meta(self, uids: list[int]) -> list[Meta]:
+        return [parse_meta(head) for head, _ in self._fetch(uids, "UID X-GM-MSGID X-GM-LABELS FLAGS", 500)]
+
+    def messages(self, uids: list[int]) -> list[Message]:
+        items = f"UID X-GM-MSGID X-GM-LABELS FLAGS BODY.PEEK[]<0.{BODY_LIMIT}>"
+        return [parse_message(parse_meta(head), raw) for head, raw in self._fetch(uids, items, 25)]
+
+    def sender_lines(self, uids: list[int]) -> list[SenderLine]:
+        items = "UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM LIST-UNSUBSCRIBE)]"
+        lines = []
+        for head, raw in self._fetch(uids, items, 500):
+            meta = parse_meta(head)
+            parsed = email.message_from_bytes(raw, policy=email.policy.default)
+            name, address = parseaddr(_header(parsed, "From"))
+            lines.append(
+                SenderLine(meta.uid, address.lower(), name, meta.seen, bool(_header(parsed, "List-Unsubscribe")))
+            )
+        return lines
+
+    def create_labels(self, names: list[str]) -> None:
+        for name in names:
+            status, data = self.conn.create(quote(name))
+            if status != "OK" and b"exists" not in (data[0] or b"").lower():
+                raise MailError(f"Could not create the label {name!r}: {data!r}")
+
+    def add_labels(self, uid: int, names: list[str]) -> None:
+        self._ok(self.conn.uid("STORE", str(uid), "+X-GM-LABELS", "(" + " ".join(map(quote, names)) + ")"))
+
+    def remove_labels(self, uid: int, names: list[str]) -> None:
+        # System labels such as \Inbox are written bare, user labels are quoted.
+        listed = " ".join(n if n.startswith("\\") else quote(n) for n in names)
+        self._ok(self.conn.uid("STORE", str(uid), "-X-GM-LABELS", f"({listed})"))
