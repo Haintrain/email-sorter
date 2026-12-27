@@ -23,6 +23,7 @@ READ = "2 Worth reading"
 NOISE = "4 Noise"
 
 MAX_SCAN = 5000  # newest emails to count senders in
+RECENT = 20  # how many of a sender's emails to look through for an unsubscribe header
 RECHECK_DAYS = 30  # look again at a sender that was in use
 
 ALL_LABELS = [f"Type/{t}" for t in TYPES] + [f"Priority/{i}" for i in IMPORTANCE] + [SUGGESTED, DO_IT, NEVER]
@@ -98,10 +99,11 @@ def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = Fal
 
 
 def unsubscribe_from(box: Mailbox, state: State, config: Config, password: str, address: str) -> str:
-    """Unsubscribe using the sender's newest email. Returns the sender's new status."""
-    uids = box.search(f"from:{address}")
-    message = box.messages(uids[-1:])[0] if uids else None
-    if message is None or message.sender != address:
+    """Unsubscribe using the sender's newest email that offers it. Returns the sender's new status."""
+    recent = [m for m in box.messages(box.search(f"from:{address}")[-RECENT:]) if m.sender == address]
+    # Account notices often come from the same address without an unsubscribe header.
+    message = max(recent, key=lambda m: (bool(m.unsubscribe), m.uid), default=None)
+    if message is None:
         state.set_sender(address, st.FAILED, detail="none of their emails could be found")
         return st.FAILED
     result = unsubscribe(message, config.email, password)
@@ -137,17 +139,17 @@ def _settled(state: State, address: str) -> bool:
     return True
 
 
-def _withdraw_quiet(box: Mailbox, state: State, active: set[str]) -> None:
-    """Take back suggestions for senders that have stopped writing. They count as new if they start again."""
-    quiet = {row["address"] for row in state.senders(st.SUGGESTED)} - active
-    if not quiet:
-        return
-    for message in box.messages(box.search(f'label:"{SUGGESTED}"')):
-        if message.sender in quiet:
-            box.remove_labels(message.uid, [SUGGESTED])
+def _tidy_suggestions(box: Mailbox, state: State, active: set[str]) -> None:
+    """Withdraw suggestions for senders that stopped writing, and clear the label once a sender is dealt with."""
+    suggested = {row["address"] for row in state.senders(st.SUGGESTED)}
+    quiet = suggested - active
     for address in quiet:
-        state.forget_sender(address)
-    log.info("%d suggested senders have stopped writing, suggestion withdrawn", len(quiet))
+        state.forget_sender(address)  # they count as new if they start again
+    if quiet:
+        log.info("%d suggested senders have stopped writing, suggestion withdrawn", len(quiet))
+    for message in box.messages(box.search(f'label:"{SUGGESTED}"')):
+        if message.sender not in suggested & active:
+            box.remove_labels(message.uid, [SUGGESTED])
 
 
 def find_unused(box: Mailbox, state: State, config: Config, password: str) -> int:
@@ -156,7 +158,7 @@ def find_unused(box: Mailbox, state: State, config: Config, password: str) -> in
     stats = count_senders(box.sender_lines(uids[-MAX_SCAN:]))
     recent = set(box.search(f"newer_than:{settings.active_days}d -in:sent"))
     active = [s for s in stats if s.latest_uid in recent]
-    _withdraw_quiet(box, state, {s.address for s in active})
+    _tidy_suggestions(box, state, {s.address for s in active})
     unread = [s for s in active if is_unread_sender(s, settings) and not _settled(state, s.address)]
     found = 0
     for sender in unread[: settings.max_senders_per_run]:

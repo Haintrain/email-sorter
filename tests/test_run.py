@@ -187,6 +187,22 @@ def test_do_it_label_unsubscribes_and_never_label_keeps(state, monkeypatch):
     assert all(m.labels == {INBOX} for m in box.mails.values())
 
 
+def test_unsubscribing_skips_newer_mail_without_an_unsubscribe_header(state, monkeypatch):
+    used = []
+    monkeypatch.setattr(r, "unsubscribe", lambda m, *_: used.append(m.uid) or u.Result("done", "ok"))
+    box = FakeBox([mail(1), mail(2), mail(3, unsubscribe="")])
+    assert r.unsubscribe_from(box, state, config(), "pw", "n@shop.example") == st.UNSUBSCRIBED
+    assert used == [2]
+
+
+def test_label_is_cleared_once_the_sender_is_dealt_with(state):
+    box = FakeBox([mail(i) for i in range(1, 7)])
+    r.find_unused(box, state, config(), "pw")
+    state.set_sender("n@shop.example", st.UNSUBSCRIBED)
+    r.find_unused(box, state, config(), "pw")
+    assert r.SUGGESTED not in box.mails[6].labels
+
+
 def test_auto_mode_unsubscribes(state, monkeypatch):
     monkeypatch.setattr(r, "unsubscribe", lambda *_: u.Result("done", "ok"))
     box = FakeBox([mail(i) for i in range(1, 7)])
