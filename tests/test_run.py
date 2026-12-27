@@ -1,0 +1,154 @@
+import json
+import re
+
+import pytest
+
+from email_sorter import run as r
+from email_sorter import state as st
+from email_sorter import unsubscribe as u
+from email_sorter.config import Config, RunConfig, UnsubscribeConfig, parse
+from email_sorter.mailbox import INBOX, Message, SenderLine
+from email_sorter.state import State
+
+
+class FakeBox:
+    """A mailbox in memory that understands the searches run.py makes."""
+
+    def __init__(self, mails, used=()):
+        self.mails = {m.uid: m for m in mails}
+        self.used = used
+
+    def search(self, query):
+        if label := re.match(r'label:"(.+)"', query):
+            return [m.uid for m in self.mails.values() if label.group(1) in m.labels]
+        if query.startswith("in:sent"):
+            return []
+        if query.startswith("from:") and "subject:" in query:
+            return [1] if query.split()[0].removeprefix("from:") in self.used else []
+        if query.startswith("from:"):
+            return [m.uid for m in self.mails.values() if m.sender == query.removeprefix("from:")]
+        return list(self.mails)
+
+    def meta(self, uids):
+        return [self.mails[u] for u in uids]
+
+    messages = meta
+
+    def sender_lines(self, uids):
+        return [SenderLine(m.uid, m.sender, m.name, m.seen, bool(m.unsubscribe)) for m in self.meta(uids)]
+
+    def create_labels(self, names):
+        pass
+
+    def add_labels(self, uid, names):
+        self.mails[uid].labels |= set(names)
+
+    def remove_labels(self, uid, names):
+        self.mails[uid].labels -= set(names)
+
+
+def mail(uid, sender="n@shop.example", **kw):
+    kw.setdefault("unsubscribe", "<https://shop.example/u>")
+    return Message(uid=uid, msgid=uid + 1000, labels={INBOX}, seen=False, sender=sender, subject=f"S{uid}", authenticated=True, **kw)
+
+
+def everything_is(type_, importance):
+    def ask(prompt, model):
+        ids = range(prompt.count('"bulk"'))
+        return json.dumps({"emails": [{"id": i, "type": type_, "importance": importance} for i in ids]})
+
+    return ask
+
+
+@pytest.fixture
+def state():
+    s = State(":memory:")
+    yield s
+    s.close()
+
+
+def config(**kw):
+    return Config(email="me@x.example", **kw)
+
+
+def test_sorting_labels_mail_once_and_leaves_it_in_the_inbox(state):
+    box = FakeBox([mail(1), mail(2)])
+    r.sort_mail(box, state, config(), ask=everything_is("Promotions", "4 Noise"))
+    assert box.mails[1].labels == {INBOX, "Type/Promotions", "Priority/4 Noise"}
+
+    def not_again(*_):
+        raise AssertionError("already sorted")
+
+    r.sort_mail(box, state, config(), ask=not_again)
+
+
+def test_archive_noise_only_touches_noise(state):
+    box = FakeBox([mail(1)])
+    r.sort_mail(box, state, config(run=RunConfig(archive_noise=True)), ask=everything_is("Social", "3 Low"))
+    box.mails[2] = mail(2)
+    r.sort_mail(box, state, config(run=RunConfig(archive_noise=True)), ask=everything_is("Social", "4 Noise"))
+    assert INBOX in box.mails[1].labels and INBOX not in box.mails[2].labels
+
+
+def test_dry_run_changes_nothing(state):
+    box = FakeBox([mail(1)])
+    r.run(box, state, config(), "pw", dry_run=True, ask=everything_is("Social", "3 Low"))
+    assert box.mails[1].labels == {INBOX} and not state.is_sorted(1001) and state.get_meta("last_success") is None
+
+
+def test_changed_labels_are_learned(state):
+    box = FakeBox([mail(1)])
+    r.sort_mail(box, state, config(), ask=everything_is("Promotions", "4 Noise"))
+    box.mails[1].labels = {INBOX, "Type/Jobs", "Priority/1 Act now"}
+    r.sort_mail(box, state, config(), ask=None)
+    (fix,) = state.corrections()
+    assert (fix["type"], fix["importance"]) == ("Jobs", "1 Act now")
+    assert r.learn(box.meta([1]), state) == 0
+
+
+def test_review_mode_suggests_and_waits(state):
+    box = FakeBox([mail(i) for i in range(1, 7)])
+    assert r.find_unused(box, state, config(), "pw") == 1
+    assert state.sender("n@shop.example")["status"] == st.SUGGESTED
+    assert r.SUGGESTED in box.mails[6].labels
+    assert r.find_unused(box, state, config(), "pw") == 0
+
+
+def test_services_in_use_are_left_alone(state):
+    box = FakeBox([mail(i) for i in range(1, 7)], used=["shop.example"])
+    assert r.find_unused(box, state, config(), "pw") == 0
+    assert state.sender("n@shop.example")["status"] == st.IN_USE
+
+
+def test_do_it_label_unsubscribes_and_never_label_keeps(state, monkeypatch):
+    asked = []
+    monkeypatch.setattr(r, "unsubscribe", lambda m, *_: asked.append(m.sender) or u.Result("done", "ok"))
+    box = FakeBox([mail(1), mail(2), mail(3, "keep@y.example"), mail(4, "me@x.example")])
+    for uid in (1, 2, 4):
+        box.mails[uid].labels |= {r.DO_IT, r.SUGGESTED}
+    box.mails[3].labels.add(r.NEVER)
+    r.apply_choices(box, state, config(), "pw")
+    assert asked == ["n@shop.example"]
+    assert state.sender("n@shop.example")["status"] == st.UNSUBSCRIBED
+    assert state.sender("keep@y.example")["status"] == st.KEEP
+    assert all(m.labels == {INBOX} for m in box.mails.values())
+
+
+def test_auto_mode_unsubscribes(state, monkeypatch):
+    monkeypatch.setattr(r, "unsubscribe", lambda *_: u.Result("done", "ok"))
+    box = FakeBox([mail(i) for i in range(1, 7)])
+    r.find_unused(box, state, config(unsubscribe=UnsubscribeConfig(mode="auto")), "pw")
+    row = state.sender("n@shop.example")
+    assert (row["status"], row["received"]) == (st.UNSUBSCRIBED, 6)
+
+
+def test_runs_about_once_a_day(state):
+    assert r.is_due(state, 20)
+    state.set_meta("last_success", "1000000")
+    assert not r.is_due(state, 20, now=1000000 + 19 * 3600)
+    assert r.is_due(state, 20, now=1000000 + 21 * 3600)
+
+
+def test_example_settings_match_the_defaults():
+    text = open("config.example.toml", encoding="utf-8").read()
+    assert parse(text) == Config(email="you@gmail.com")

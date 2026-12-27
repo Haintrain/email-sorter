@@ -1,0 +1,24 @@
+# Copied to %LOCALAPPDATA%\email-sorter\config.toml by the setup script.
+
+email = "you@gmail.com"
+
+# Tell Claude what matters to you, in your own words. It uses this to judge importance.
+about_me = ""
+
+[run]
+min_hours_between_runs = 20   # the scheduled task fires often; this keeps it to about once a day
+lookback_days = 14            # how far back to look for unsorted inbox mail
+max_emails = 200              # most emails to sort in one run, newest first
+archive_noise = false         # true also moves "4 Noise" mail out of the inbox
+
+[ai]
+backend = "auto"              # "claude-code" (your Claude plan), "api" (API key), or "auto"
+model = "claude-opus-5-6"
+batch_size = 25
+
+[unsubscribe]
+mode = "review"               # "review" suggests and waits for you, "auto" unsubscribes by itself, "off"
+window_days = 180
+min_emails = 5                # ignore senders that write less often than this in the window
+max_read_rate = 0.10          # suggest only if you opened at most this share
+max_senders_per_run = 25      # how many senders to check in one run
