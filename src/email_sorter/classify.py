@@ -20,6 +20,8 @@ TYPES = {
     "Orders": "purchases, deliveries, bookings, travel",
     "Accounts": "sign-ins, security alerts, verification, changes to an account",
     "Social": "social networks, forums, communities, games",
+    "Creators": "posts and updates from content creators the user follows or supports, on Patreon or any similar "
+    "site. Normally 2 Worth reading. Receipts and marketing from the site itself are not Creators",
     "Newsletters": "articles and digests the user subscribed to",
     "Promotions": "sales, offers, marketing",
     "Other": "none of the above",
