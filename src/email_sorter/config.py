@@ -90,11 +90,27 @@ def parse(text: str) -> Config:
     return config
 
 
+def _preferences_file() -> Path:
+    return data_dir() / "preferences.txt"
+
+
+def preferences() -> str:
+    path = _preferences_file()
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def add_preference(text: str) -> None:
+    with _preferences_file().open("a", encoding="utf-8") as file:
+        file.write(" ".join(text.split()) + "\n")
+
+
 def load() -> Config:
     path = data_dir() / "config.toml"
     if not path.exists():
         raise ConfigError(f"No settings yet. Run: email-sorter setup  (expected {path})")
-    return parse(path.read_text(encoding="utf-8"))
+    config = parse(path.read_text(encoding="utf-8"))
+    config.about_me = f"{config.about_me}\n{preferences()}".strip()
+    return config
 
 
 def get_password(email: str) -> str:

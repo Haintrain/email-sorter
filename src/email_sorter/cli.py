@@ -1,4 +1,4 @@
-"""email-sorter setup | run | review | status"""
+"""email-sorter setup | run | tell | review | status"""
 
 from __future__ import annotations
 
@@ -86,6 +86,13 @@ def cmd_run(args) -> int:
         return 1
 
 
+def cmd_tell(args) -> int:
+    if args.text:
+        cfg.add_preference(args.text)
+    print("Claude follows these from the next run on:\n" + (cfg.preferences() or "(nothing yet)"))
+    return 0
+
+
 def cmd_review(args) -> int:
     state = open_state()
     waiting = state.senders(st.SUGGESTED)
@@ -143,6 +150,9 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--force", action="store_true", help="run even if one finished recently")
     run_parser.add_argument("--dry-run", action="store_true", help="show the sorting without changing Gmail")
     run_parser.set_defaults(func=cmd_run)
+    tell_parser = commands.add_parser("tell", help="tell Claude how to sort something, or show what you told it")
+    tell_parser.add_argument("text", nargs="?", help='in quotes, such as "Mail from my landlord is 1 Act now"')
+    tell_parser.set_defaults(func=cmd_tell)
     commands.add_parser("review", help="answer the unsubscribe suggestions").set_defaults(func=cmd_review)
     commands.add_parser("status", help="show what has happened so far").set_defaults(func=cmd_status)
     args = parser.parse_args(argv)

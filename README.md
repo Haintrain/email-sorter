@@ -57,12 +57,14 @@ the last 14 days, up to 200 emails at a time.
 ```
 email-sorter run --force     sort now
 email-sorter run --dry-run   show the sorting, change nothing
+email-sorter tell "..."      say how to sort something, in your own words
 email-sorter review          go through the unsubscribe suggestions one by one
 email-sorter status          last run, last problem, totals
 ```
 
 Settings are in `%LOCALAPPDATA%\email-sorter\config.toml`. [config.example.toml](config.example.toml) lists them all.
-To remove the schedule: `.\scripts\install.ps1 -Uninstall`.
+What you `tell` it is in
+`preferences.txt` next to them, one line each. To remove the schedule: `.\scripts\install.ps1 -Uninstall`.
 
 ## What it can and cannot do
 
