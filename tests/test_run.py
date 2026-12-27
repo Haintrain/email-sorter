@@ -14,9 +14,10 @@ from email_sorter.state import State
 class FakeBox:
     """A mailbox in memory that understands the searches run.py makes."""
 
-    def __init__(self, mails, used=()):
+    def __init__(self, mails, used=(), old=()):
         self.mails = {m.uid: m for m in mails}
         self.used = used
+        self.old = set(old)  # uids of mail from before the last 30 days
 
     def search(self, query):
         if label := re.match(r'label:"(.+)"', query):
@@ -28,6 +29,8 @@ class FakeBox:
             return [1] if query.split()[0].removeprefix("from:") in self.used else []
         if query.startswith("from:"):
             return [m.uid for m in self.mails.values() if m.sender == query.removeprefix("from:")]
+        if query.startswith("newer_than:30d"):
+            return [uid for uid in self.mails if uid not in self.old]
         return list(self.mails)
 
     def meta(self, uids):
@@ -145,6 +148,23 @@ def test_review_mode_suggests_and_waits(state):
     assert state.sender("n@shop.example")["status"] == st.SUGGESTED
     assert r.SUGGESTED in box.mails[6].labels
     assert r.find_unused(box, state, config(), "pw") == 0
+
+
+def test_senders_that_stopped_writing_are_not_suggested(state):
+    box = FakeBox([mail(i) for i in range(1, 7)], old=range(1, 7))
+    assert r.find_unused(box, state, config(), "pw") == 0
+    assert state.sender("n@shop.example") is None
+
+
+def test_suggestion_is_withdrawn_when_the_sender_stops_and_returns_when_they_resume(state):
+    box = FakeBox([mail(i) for i in range(1, 7)] + [mail(i, "b@other.example") for i in range(11, 17)])
+    assert r.find_unused(box, state, config(), "pw") == 2
+    box.old = set(range(1, 7))
+    assert r.find_unused(box, state, config(), "pw") == 0
+    assert state.sender("n@shop.example") is None and r.SUGGESTED not in box.mails[6].labels
+    assert state.sender("b@other.example")["status"] == st.SUGGESTED and r.SUGGESTED in box.mails[16].labels
+    box.mails[20] = mail(20)
+    assert r.find_unused(box, state, config(), "pw") == 1
 
 
 def test_services_in_use_are_left_alone(state):

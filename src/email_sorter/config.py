@@ -44,6 +44,7 @@ class AIConfig:
 class UnsubscribeConfig:
     mode: str = "review"
     window_days: int = 180
+    active_days: int = 30
     min_emails: int = 5
     max_read_rate: float = 0.10
     max_senders_per_run: int = 25

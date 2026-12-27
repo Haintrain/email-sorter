@@ -137,11 +137,27 @@ def _settled(state: State, address: str) -> bool:
     return True
 
 
+def _withdraw_quiet(box: Mailbox, state: State, active: set[str]) -> None:
+    """Take back suggestions for senders that have stopped writing. They count as new if they start again."""
+    quiet = {row["address"] for row in state.senders(st.SUGGESTED)} - active
+    if not quiet:
+        return
+    for message in box.messages(box.search(f'label:"{SUGGESTED}"')):
+        if message.sender in quiet:
+            box.remove_labels(message.uid, [SUGGESTED])
+    for address in quiet:
+        state.forget_sender(address)
+    log.info("%d suggested senders have stopped writing, suggestion withdrawn", len(quiet))
+
+
 def find_unused(box: Mailbox, state: State, config: Config, password: str) -> int:
     settings = config.unsubscribe
     uids = box.search(f"newer_than:{settings.window_days}d -in:sent")
     stats = count_senders(box.sender_lines(uids[-MAX_SCAN:]))
-    unread = [s for s in stats if is_unread_sender(s, settings) and not _settled(state, s.address)]
+    recent = set(box.search(f"newer_than:{settings.active_days}d -in:sent"))
+    active = [s for s in stats if s.latest_uid in recent]
+    _withdraw_quiet(box, state, {s.address for s in active})
+    unread = [s for s in active if is_unread_sender(s, settings) and not _settled(state, s.address)]
     found = 0
     for sender in unread[: settings.max_senders_per_run]:
         used = evidence_of_use(box, sender.address)

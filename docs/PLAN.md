@@ -23,7 +23,7 @@ emails arriving from services that are not used. It should run by itself about o
 | Gmail access | IMAP with an app password | Two minutes to set up. A personal Google API app in testing mode has to be signed in again every 7 days |
 | Claude access | Claude Code on the existing plan, or an API key | No extra bill by default |
 | Where you see results | Gmail labels | Works on the phone, nothing new to open |
-| What counts as unused | At least 5 emails in 180 days, at most 10% opened, you never wrote to them, no receipt or booking in a year | Simple to explain and check. Claude is not asked to guess |
+| What counts as unused | At least 5 emails in 180 days and one in the last 30, at most 10% opened, you never wrote to them, no receipt or booking in a year | Simple to explain and check. Claude is not asked to guess |
 | Unsubscribing | Suggest first, automatic as a setting | Unsubscribing cannot be undone from here |
 
 ## Safety
