@@ -80,7 +80,7 @@ def build_prompt(messages: list[Message], about_me: str, corrections: list) -> s
         "An email that looks like phishing is never above 3 Low.",
     ]
     if about_me.strip():
-        parts.append(f"What the person says matters to them:\n{about_me.strip()}")
+        parts.append(f"What the person says about their mail. Follow it over the general meanings above:\n{about_me.strip()}")
     if corrections:
         examples = [
             {"from": c["sender"], "subject": c["subject"], "type": c["type"], "importance": c["importance"]}
