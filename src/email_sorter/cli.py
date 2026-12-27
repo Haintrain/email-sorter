@@ -14,7 +14,7 @@ from . import config as cfg
 from . import state as st
 from .classify import ClassifyError
 from .mailbox import Mailbox, MailError
-from .run import is_due, run, tidy, unsubscribe_from
+from .run import archive_old, is_due, run, tidy, unsubscribe_from
 from .state import State
 
 log = logging.getLogger("email_sorter")
@@ -126,6 +126,16 @@ def cmd_review(args) -> int:
     return 0
 
 
+def cmd_archive(args) -> int:
+    start_logging()
+    config = cfg.load()
+    with Mailbox.connect(config.email, cfg.get_password(config.email)) as box:
+        count = archive_old(box, args.days, dry_run=args.dry_run, undo=args.undo)
+    done = "would be " if args.dry_run else ""
+    print(f"{count} emails {done}" + ("put back in the inbox" if args.undo else "archived"))
+    return 0
+
+
 def cmd_status(args) -> int:
     state = open_state()
     last = state.get_meta("last_success")
@@ -156,6 +166,11 @@ def main(argv: list[str] | None = None) -> int:
     tell_parser.add_argument("text", nargs="?", help='in quotes, such as "Mail from my landlord is 1 Act now"')
     tell_parser.set_defaults(func=cmd_tell)
     commands.add_parser("review", help="answer the unsubscribe suggestions").set_defaults(func=cmd_review)
+    archive_parser = commands.add_parser("archive", help="move old mail out of the inbox, without deleting it")
+    archive_parser.add_argument("--days", type=int, default=21, help="archive mail older than this (default 21)")
+    archive_parser.add_argument("--dry-run", action="store_true", help="only count")
+    archive_parser.add_argument("--undo", action="store_true", help="put everything archived this way back")
+    archive_parser.set_defaults(func=cmd_archive)
     commands.add_parser("status", help="show what has happened so far").set_defaults(func=cmd_status)
     args = parser.parse_args(argv)
     try:

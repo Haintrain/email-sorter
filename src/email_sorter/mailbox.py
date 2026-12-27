@@ -12,6 +12,7 @@ from email.utils import parseaddr
 from html.parser import HTMLParser
 
 INBOX = "\\Inbox"
+imaplib._MAXLINE = 10_000_000  # a search over a large inbox answers in one line, past the default limit of 1 MB
 BODY_LIMIT = 60_000  # bytes of each message to download: enough for headers and the opening text
 
 
@@ -276,6 +277,15 @@ class Mailbox:
 
     def add_labels(self, uid: int, names: list[str]) -> None:
         self._ok(self.conn.uid("STORE", str(uid), "+X-GM-LABELS", "(" + " ".join(map(quote, names)) + ")"))
+
+    def archive(self, uids: list[int], label: str, *, undo: bool = False) -> None:
+        """Move emails out of the inbox and mark them with a label, or the reverse."""
+        in_, out = ("-", "+") if undo else ("+", "-")
+        # Whichever step comes second is what the search looks at, so an interrupted run can simply be repeated.
+        steps = [(in_, f"({quote(label)})"), (out, f"({INBOX})")]
+        ids = ",".join(map(str, uids))
+        for sign, labels in reversed(steps) if undo else steps:
+            self._ok(self.conn.uid("STORE", ids, f"{sign}X-GM-LABELS.SILENT", labels))
 
     def remove_labels(self, uid: int, names: list[str]) -> None:
         # System labels such as \Inbox are written bare, user labels are quoted.

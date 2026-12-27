@@ -63,6 +63,7 @@ email-sorter run --force     sort now
 email-sorter run --dry-run   show the sorting, change nothing
 email-sorter tell "..."      say how to sort something, in your own words
 email-sorter review          go through the unsubscribe suggestions one by one
+email-sorter archive --days 21   move older mail out of the inbox (--dry-run counts, --undo puts it back)
 email-sorter status          last run, last problem, totals
 ```
 
@@ -72,7 +73,8 @@ What you `tell` it is in
 
 ## What it can and cannot do
 
-- **It never deletes mail.** By default it only adds labels. `archive_noise = true` also moves `4 Noise` out of the inbox.
+- **It never deletes mail.** By default it only adds labels. `archive` moves old mail to All Mail and labels it
+  `Archived by Email Sorter`. `archive_noise = true` also moves `4 Noise` out of the inbox.
 - **Unsubscribing waits for your yes.** `mode = "auto"` under `[unsubscribe]` removes that step.
 - It unsubscribes by the sender's one-click link, or by sending their unsubscribe address an email from you. If a sender
   offers only a web page, `email-sorter review` lists the link for you to open.
