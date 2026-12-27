@@ -30,6 +30,7 @@ class RunConfig:
     lookback_days: int = 14
     max_emails: int = 200
     archive_noise: bool = False
+    read_clears_urgent: bool = True
 
 
 @dataclass

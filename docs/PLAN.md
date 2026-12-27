@@ -7,9 +7,9 @@ emails arriving from services that are not used. It should run by itself about o
 
 ## How a run works
 
-1. Windows Task Scheduler starts the app after sign-in and every 4 hours. The app stops at once if a run finished in the
-   last 20 hours, so a failed run is retried the same day and a missed day is caught up.
-2. It learns from labels you changed since the last run.
+1. Windows Task Scheduler starts the app after sign-in and every 4 hours. If a full run finished in the
+   last 20 hours, it only does step 2, so a failed run is retried the same day and a missed day is caught up.
+2. It learns from labels you changed since the last run, and clears "Act now" from mail you have read.
 3. It reads inbox mail from the last 14 days that it has not sorted, without marking it as read.
 4. Claude sorts it in batches of 25. Answers outside the fixed lists are dropped and retried next time.
 5. The app adds the labels.

@@ -10,6 +10,7 @@ min_hours_between_runs = 20   # the scheduled task fires often; this keeps it to
 lookback_days = 14            # how far back to look for unsorted inbox mail
 max_emails = 200              # most emails to sort in one run, newest first
 archive_noise = false         # true also moves "4 Noise" mail out of the inbox
+read_clears_urgent = true     # "1 Act now" becomes "2 Worth reading" once you have read the email
 
 [ai]
 backend = "auto"              # "claude-code" (your Claude plan), "api" (API key), or "auto"
