@@ -67,6 +67,9 @@ class State:
                 "UPDATE sorted SET type = ?, importance = ? WHERE msgid = ?", (type_, importance, msgid)
             )
 
+    def set_by_user(self, msgid: int) -> bool:
+        return self.db.execute("SELECT 1 FROM corrections WHERE msgid = ?", (msgid,)).fetchone() is not None
+
     def corrections(self, limit: int = 30) -> list[sqlite3.Row]:
         return self.db.execute("SELECT * FROM corrections ORDER BY at DESC LIMIT ?", (limit,)).fetchall()
 

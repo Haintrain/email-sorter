@@ -20,7 +20,8 @@ class FakeBox:
 
     def search(self, query):
         if label := re.match(r'label:"(.+)"', query):
-            return [m.uid for m in self.mails.values() if label.group(1) in m.labels]
+            only_read = query.endswith("is:read")
+            return [m.uid for m in self.mails.values() if label.group(1) in m.labels and (m.seen or not only_read)]
         if query.startswith("in:sent"):
             return []
         if query.startswith("from:") and "subject:" in query:
@@ -100,10 +101,42 @@ def test_changed_labels_are_learned(state):
     box = FakeBox([mail(1)])
     r.sort_mail(box, state, config(), ask=everything_is("Promotions", "4 Noise"))
     box.mails[1].labels = {INBOX, "Type/Jobs", "Priority/1 Act now"}
-    r.sort_mail(box, state, config(), ask=None)
+    r.tidy(box, state, config())
     (fix,) = state.corrections()
     assert (fix["type"], fix["importance"]) == ("Jobs", "1 Act now")
     assert r.learn(box.meta([1]), state) == 0
+
+
+def test_urgent_is_cleared_once_read(state):
+    box = FakeBox([mail(1), mail(2)])
+    r.sort_mail(box, state, config(), ask=everything_is("Money", "1 Act now"))
+    box.mails[1].seen = True
+    r.tidy(box, state, config())
+    assert box.mails[1].labels == {INBOX, "Type/Money", "Priority/2 Worth reading"}
+    assert "Priority/1 Act now" in box.mails[2].labels
+    r.tidy(box, state, config())
+    assert state.corrections() == []  # our own change is not mistaken for the user's
+
+
+def test_urgent_set_by_the_user_stays(state):
+    box = FakeBox([mail(1)])
+    r.sort_mail(box, state, config(), ask=everything_is("Money", "3 Low"))
+    box.mails[1].labels = {INBOX, "Type/Money", "Priority/1 Act now"}
+    box.mails[1].seen = True
+    r.tidy(box, state, config())
+    r.tidy(box, state, config())
+    assert "Priority/1 Act now" in box.mails[1].labels
+
+
+def test_mail_already_read_is_never_urgent(state):
+    box = FakeBox([mail(1)])
+    box.mails[1].seen = True
+    r.sort_mail(box, state, config(), ask=everything_is("Money", "1 Act now"))
+    assert "Priority/2 Worth reading" in box.mails[1].labels and "Priority/1 Act now" not in box.mails[1].labels
+    box.mails[2] = mail(2)
+    box.mails[2].seen = True
+    r.sort_mail(box, state, config(run=RunConfig(read_clears_urgent=False)), ask=everything_is("Money", "1 Act now"))
+    assert "Priority/1 Act now" in box.mails[2].labels
 
 
 def test_review_mode_suggests_and_waits(state):

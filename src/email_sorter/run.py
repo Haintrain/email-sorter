@@ -18,6 +18,8 @@ log = logging.getLogger("email_sorter")
 SUGGESTED = "Unsubscribe/1 Suggested"
 DO_IT = "Unsubscribe/2 Do it"
 NEVER = "Unsubscribe/3 Never"
+URGENT = "1 Act now"
+READ = "2 Worth reading"
 NOISE = "4 Noise"
 
 MAX_SCAN = 5000  # newest emails to count senders in
@@ -49,17 +51,41 @@ def learn(metas: list[Meta], state: State) -> int:
     return learned
 
 
-def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = False, ask=None) -> Counter:
-    metas = box.meta(box.search(f"newer_than:{config.run.lookback_days}d"))
-    learned = 0 if dry_run else learn(metas, state)
+def clear_read_urgent(box: Mailbox, state: State) -> int:
+    """Move urgent mail that has been read down a level, unless the user marked it urgent themselves."""
+    cleared = 0
+    for meta in box.meta(box.search(f'label:"Priority/{URGENT}" is:read')):
+        row = state.verdict(meta.msgid)
+        if not row or row["importance"] != URGENT or state.set_by_user(meta.msgid):
+            continue
+        box.add_labels(meta.uid, [f"Priority/{READ}"])
+        box.remove_labels(meta.uid, [f"Priority/{URGENT}"])
+        state.record_sorted(meta.msgid, row["sender"], row["subject"], row["type"], READ)
+        cleared += 1
+    return cleared
+
+
+def tidy(box: Mailbox, state: State, config: Config) -> None:
+    """The part of a run that needs no Claude, so it can happen at every start of the scheduled task."""
+    learned = learn(box.meta(box.search(f"newer_than:{config.run.lookback_days}d")), state)
     if learned:
         log.info("Learned from %d label changes you made", learned)
+    if config.run.read_clears_urgent:
+        cleared = clear_read_urgent(box, state)
+        if cleared:
+            log.info("%d emails you have read are no longer %r", cleared, URGENT)
+
+
+def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = False, ask=None) -> Counter:
+    metas = box.meta(box.search(f"newer_than:{config.run.lookback_days}d"))
     new = [m.uid for m in metas if INBOX in m.labels and not state.is_sorted(m.msgid)]
     messages = box.messages(sorted(new, reverse=True)[: config.run.max_emails])
     log.info("%d new emails, sorting %d", len(new), len(messages))
 
     counts: Counter = Counter()
     for message, type_, importance in classify(messages, config.ai, config.about_me, state.corrections(), ask):
+        if importance == URGENT and message.seen and config.run.read_clears_urgent:
+            importance = READ
         counts[importance] += 1
         if dry_run:
             log.info("%-15s %-11s %s | %s", importance, type_, message.sender, message.subject)
@@ -139,6 +165,7 @@ def run(box: Mailbox, state: State, config: Config, password: str, *, dry_run: b
     box.create_labels(ALL_LABELS)
     if config.unsubscribe.mode != "off":
         apply_choices(box, state, config, password)
+    tidy(box, state, config)
     counts = sort_mail(box, state, config, ask=ask)
     log.info("Sorted: %s", ", ".join(f"{n} {level}" for level, n in sorted(counts.items())) or "nothing new")
     if config.unsubscribe.mode != "off":

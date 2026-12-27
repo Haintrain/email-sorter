@@ -13,6 +13,9 @@ You use it from Gmail itself, on any device, through labels:
 | `Unsubscribe/2 Do it` | put this on any email and the next run unsubscribes from its sender |
 | `Unsubscribe/3 Never` | put this on an email to stop suggestions about its sender |
 
+Once you have read an `Act now` email, it moves to `Worth reading`. To keep a read email urgent, put `Act now` back on it
+and take `Worth reading` off.
+
 If a label is wrong, change it in Gmail. The next run learns from the change.
 
 ## Set it up (Windows, about 5 minutes)
@@ -49,7 +52,8 @@ Then:
    ```
 
 The install script also adds a Windows scheduled task. It starts 3 minutes after you sign in and every 4 hours after
-that, and skips the start if a run finished in the last 20 hours. If the PC was off for days, the next run catches up on
+that. New mail is sorted if the last full run was over 20 hours ago; the other starts only pick up your label changes and
+clear `Act now` from mail you have read. If the PC was off for days, the next run catches up on
 the last 14 days, up to 200 emails at a time.
 
 ## Commands

@@ -14,7 +14,7 @@ from . import config as cfg
 from . import state as st
 from .classify import ClassifyError
 from .mailbox import Mailbox, MailError
-from .run import is_due, run, unsubscribe_from
+from .run import is_due, run, tidy, unsubscribe_from
 from .state import State
 
 log = logging.getLogger("email_sorter")
@@ -69,11 +69,13 @@ def cmd_run(args) -> int:
     state = open_state()
     try:
         config = cfg.load()
-        if not (args.force or args.dry_run) and not is_due(state, config.run.min_hours_between_runs):
-            return 0
+        full = args.force or args.dry_run or is_due(state, config.run.min_hours_between_runs)
         password = cfg.get_password(config.email)
         with Mailbox.connect(config.email, password) as box:
-            run(box, state, config, password, dry_run=args.dry_run)
+            if full:
+                run(box, state, config, password, dry_run=args.dry_run)
+            else:
+                tidy(box, state, config)
         state.set_meta("last_error", "")
         return 0
     except (cfg.ConfigError, MailError, ClassifyError, OSError) as e:
