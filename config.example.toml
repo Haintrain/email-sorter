@@ -20,6 +20,7 @@ batch_size = 25
 [unsubscribe]
 mode = "review"               # "review" suggests and waits for you, "auto" unsubscribes by itself, "off"
 window_days = 180
+active_days = 30              # ignore senders that have not written for this long
 min_emails = 5                # ignore senders that write less often than this in the window
 max_read_rate = 0.10          # suggest only if you opened at most this share
 max_senders_per_run = 25      # how many senders to check in one run

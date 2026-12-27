@@ -81,6 +81,10 @@ class State:
             "SELECT * FROM senders WHERE status = ? ORDER BY received DESC", (status,)
         ).fetchall()
 
+    def forget_sender(self, address: str) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM senders WHERE address = ?", (address,))
+
     def set_sender(
         self, address: str, status: str, *, name: str = "", detail: str = "", received: int = 0, opened: int = 0
     ) -> None:
