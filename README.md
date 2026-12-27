@@ -8,7 +8,7 @@ You use it from Gmail itself, on any device, through labels:
 | Label | Meaning |
 |---|---|
 | `Priority/1 Act now` to `Priority/4 Noise` | how much the email matters |
-| `Type/Jobs`, `Type/Money`, `Type/Orders`, ... | what it is |
+| `Type/Jobs`, `Type/Money`, `Type/Orders`, `Type/Creators`, ... | what it is |
 | `Unsubscribe/1 Suggested` | you never open this sender and there is no sign you use the service |
 | `Unsubscribe/2 Do it` | put this on any email and the next run unsubscribes from its sender |
 | `Unsubscribe/3 Never` | put this on an email to stop suggestions about its sender |
