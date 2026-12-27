@@ -74,3 +74,15 @@ def test_commands_sent_to_gmail():
         ("STORE", "9", "+X-GM-LABELS", '("Type/Jobs" "Priority/3 Low")'),
         ("STORE", "9", "-X-GM-LABELS", '(\\Inbox "Type/Jobs")'),
     ]
+
+
+def test_archive_labels_before_leaving_the_inbox_and_undo_reverses_it():
+    conn = FakeConn()
+    Mailbox(conn).archive([3, 9], "Old mail")
+    Mailbox(conn).archive([3, 9], "Old mail", undo=True)
+    assert conn.calls == [
+        ("STORE", "3,9", "+X-GM-LABELS.SILENT", '("Old mail")'),
+        ("STORE", "3,9", "-X-GM-LABELS.SILENT", "(\\Inbox)"),
+        ("STORE", "3,9", "+X-GM-LABELS.SILENT", "(\\Inbox)"),
+        ("STORE", "3,9", "-X-GM-LABELS.SILENT", '("Old mail")'),
+    ]

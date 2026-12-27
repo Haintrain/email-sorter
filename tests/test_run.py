@@ -29,6 +29,8 @@ class FakeBox:
             return [1] if query.split()[0].removeprefix("from:") in self.used else []
         if query.startswith("from:"):
             return [m.uid for m in self.mails.values() if m.sender == query.removeprefix("from:")]
+        if query.startswith("in:inbox older_than:"):
+            return [uid for uid, m in self.mails.items() if uid in self.old and INBOX in m.labels]
         if query.startswith("newer_than:30d"):
             return [uid for uid in self.mails if uid not in self.old]
         return list(self.mails)
@@ -40,6 +42,10 @@ class FakeBox:
 
     def sender_lines(self, uids):
         return [SenderLine(m.uid, m.sender, m.name, m.seen, bool(m.unsubscribe)) for m in self.meta(uids)]
+
+    def archive(self, uids, label, undo=False):
+        for uid in uids:
+            self.mails[uid].labels ^= {label, INBOX}
 
     def create_labels(self, names):
         pass
@@ -201,6 +207,18 @@ def test_label_is_cleared_once_the_sender_is_dealt_with(state):
     state.set_sender("n@shop.example", st.UNSUBSCRIBED)
     r.find_unused(box, state, config(), "pw")
     assert r.SUGGESTED not in box.mails[6].labels
+
+
+def test_archive_moves_only_old_inbox_mail_and_can_be_undone(monkeypatch):
+    monkeypatch.setattr(r, "ARCHIVE_BATCH", 2)
+    box = FakeBox([mail(i) for i in range(1, 7)], old=range(1, 6))
+    assert r.archive_old(box, 21, dry_run=True) == 5
+    assert all(m.labels == {INBOX} for m in box.mails.values())
+    assert r.archive_old(box, 21) == 5
+    assert [m.labels for m in box.mails.values()] == [{r.ARCHIVED}] * 5 + [{INBOX}]
+    assert r.archive_old(box, 21) == 0
+    assert r.archive_old(box, 21, undo=True) == 5
+    assert all(m.labels == {INBOX} for m in box.mails.values())
 
 
 def test_auto_mode_unsubscribes(state, monkeypatch):

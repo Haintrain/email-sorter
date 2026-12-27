@@ -22,7 +22,10 @@ URGENT = "1 Act now"
 READ = "2 Worth reading"
 NOISE = "4 Noise"
 
+ARCHIVED = "Archived by Email Sorter"
+
 MAX_SCAN = 5000  # newest emails to count senders in
+ARCHIVE_BATCH = 500
 RECENT = 20  # how many of a sender's emails to look through for an unsubscribe header
 RECHECK_DAYS = 30  # look again at a sender that was in use
 
@@ -96,6 +99,18 @@ def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = Fal
         if config.run.archive_noise and importance == NOISE:
             box.remove_labels(message.uid, [INBOX])
     return counts
+
+
+def archive_old(box: Mailbox, days: int, *, dry_run: bool = False, undo: bool = False) -> int:
+    """Move inbox mail older than this many days to All Mail, or put back everything archived this way."""
+    uids = box.search(f'label:"{ARCHIVED}"' if undo else f"in:inbox older_than:{days}d")
+    if dry_run or not uids:
+        return len(uids)
+    box.create_labels([ARCHIVED])
+    for start in range(0, len(uids), ARCHIVE_BATCH):
+        box.archive(uids[start : start + ARCHIVE_BATCH], ARCHIVED, undo=undo)
+        log.info("%d of %d", min(start + ARCHIVE_BATCH, len(uids)), len(uids))
+    return len(uids)
 
 
 def unsubscribe_from(box: Mailbox, state: State, config: Config, password: str, address: str) -> str:
