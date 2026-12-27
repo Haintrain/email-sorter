@@ -205,6 +205,8 @@ def pick_backend(config: AIConfig):
 
 def classify(messages: list[Message], config: AIConfig, about_me: str, corrections: list, ask=None):
     """Yield (message, type, importance), batch by batch, so finished work survives a later failure."""
+    if not messages:
+        return
     ask = ask or pick_backend(config)
     for start in range(0, len(messages), config.batch_size):
         batch = messages[start : start + config.batch_size]
