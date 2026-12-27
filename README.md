@@ -19,8 +19,15 @@ If a label is wrong, change it in Gmail. The next run learns from the change.
 
 You need Python 3.11 or newer, and one way to reach Claude:
 
-- **Claude Code**, signed in with your Claude plan ([install it](https://code.claude.com/docs/en/setup)). No API key and
-  no separate bill; runs count towards your plan's usage limits.
+- the **Claude Code command line**, signed in with a paid Claude plan. The Claude desktop app alone is not enough. No API
+  key and no separate bill; runs count towards your plan's usage limits. [Install it](https://code.claude.com/docs/en/setup)
+  and sign in:
+
+  ```powershell
+  irm https://claude.ai/install.ps1 | iex
+  & "$env:USERPROFILE\.local\bin\claude.exe" auth login
+  ```
+
 - or a **Claude API key** in `ANTHROPIC_API_KEY`, billed per use. Also run `.\.venv\Scripts\pip install -e ".[api]"`.
 
 Then:

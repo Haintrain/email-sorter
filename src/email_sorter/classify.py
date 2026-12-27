@@ -199,7 +199,10 @@ def pick_backend(config: AIConfig):
     if name == "auto":
         name = "claude-code" if find_claude() else "api"
     if name == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
-        raise ClassifyError("No way to reach Claude: install Claude Code and sign in, or set ANTHROPIC_API_KEY")
+        raise ClassifyError(
+            "No way to reach Claude. Install the Claude Code command line and sign in "
+            "(https://code.claude.com/docs/en/setup; the desktop app is not enough), or set ANTHROPIC_API_KEY"
+        )
     return ask_claude_code if name == "claude-code" else ask_api
 
 
