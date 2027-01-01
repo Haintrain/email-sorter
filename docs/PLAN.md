@@ -37,6 +37,8 @@ once, steps 2 and 6 still happen, and the full run is done when it is due.
 | Background program | One, always on, for both paces | The panel is there when it is opened, and pausing or changing the pace does not touch Windows |
 | Mail in the control panel | A list of what is not opened yet. Each email opens at the provider | It sorts mail and is not a mail program. A link works the same for any provider |
 | What counts as unused | At least 5 emails in 180 days and one in the last 30, at most 10% opened, you never wrote to them, no receipt or booking in a year | Simple to explain and check. The AI is not asked to guess |
+| Old junk mail | Read from a CSV file in the data folder each time, not from the database | It takes a fraction of a second. The app's memory stays as it is, and removing the file removes the page |
+| One sender in old junk mail | A website, and websites that share a sender name used at least 5 times on each | Works for anyone's mail without a list of companies, and follows a company that changed its name and address. Joining by hand can come later, in the data folder |
 | Unsubscribing | Suggest first, automatic as a setting | Unsubscribing cannot be undone from here |
 
 ## Safety
@@ -58,12 +60,14 @@ once, steps 2 and 6 still happen, and the full run is done when it is due.
 - [x] **Clearing the inbox:** `archive` moves mail older than a chosen age out of the inbox, and can undo it.
 - [x] **Sorting on arrival, hiding chosen labels, and hosting in a container.**
 - [x] **Control panel and statistics.**
+- [x] **All-time junk mail:** a page that looks back at a list of old promotions.
 - [ ] **3. The backlog:** old mail is far too much to send to an AI one by one. Sort it by sender instead: archive
   everything old from senders you unsubscribed from, after showing the counts.
 - [ ] **4. Follow-up:** notice senders that keep writing after an unsubscribe and offer to filter them.
 
 ## Possible later
 
+- **Old junk mail.** Make the list from the app, and join or separate senders by hand.
 - **Other mail providers.** Only `mailbox.py` and the unsubscribe email know Gmail. Another provider needs the same
   methods as `Mailbox`: search, labels (or folders), stable message ids, read and unread, and `web_link` to open an email. The searches are written in Gmail's language, so that is where
   most of the work is.
