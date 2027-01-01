@@ -100,3 +100,25 @@ def test_archive_labels_before_leaving_the_inbox_and_undo_reverses_it():
 def test_any_label_name_survives_the_trip(name, wire):
     assert encode_label(name) == wire and decode_label(wire) == name
     assert name in parse_labels(f'1 (X-GM-LABELS ("{wire}") UID 5)'.encode())
+
+
+def test_new_mail_is_noticed_once():
+    class Conn(FakeConn):
+        news = [b"7"]
+
+        def noop(self):
+            return "OK", [b""]
+
+        def response(self, code):
+            now, self.news = self.news, [None]
+            return code, now
+
+    box = Mailbox(Conn())
+    assert box.has_new_mail() and not box.has_new_mail()
+    assert box.find(1234) == 3 and box.conn.calls[-1] == ("SEARCH", "X-GM-MSGID", "1234")
+
+
+def test_mail_goes_back_to_the_inbox_as_a_system_label():
+    conn = FakeConn()
+    Mailbox(conn).add_labels(9, ["\\Inbox"])
+    assert conn.calls == [("STORE", "9", "+X-GM-LABELS", "(\\Inbox)")]

@@ -266,6 +266,16 @@ class Mailbox:
         data = self._ok(self.conn.uid("SEARCH", "X-GM-RAW", quote(query)))
         return [int(uid) for uid in (data[0] or b"").split()]
 
+    def has_new_mail(self) -> bool:
+        """Whether mail arrived since the last time this was asked. True the first time."""
+        self._ok(self.conn.noop())  # the answer carries Gmail's news, and shows that the connection still works
+        return self.conn.response("EXISTS")[1] != [None]
+
+    def find(self, msgid: int) -> int | None:
+        """The uid for Gmail's own message id, or None if the email is gone."""
+        data = self._ok(self.conn.uid("SEARCH", "X-GM-MSGID", str(msgid)))
+        return next((int(uid) for uid in (data[0] or b"").split()), None)
+
     def read_with_label(self, name: str) -> list[int]:
         data = self._ok(self.conn.uid("SEARCH", "SEEN", "X-GM-LABELS", quote(encode_label(name))))
         return [int(uid) for uid in (data[0] or b"").split()]
@@ -302,7 +312,7 @@ class Mailbox:
                 raise MailError(f"Could not create the label {name!r}: {data!r}")
 
     def add_labels(self, uid: int, names: list[str]) -> None:
-        self._ok(self.conn.uid("STORE", str(uid), "+X-GM-LABELS", "(" + " ".join(quote(encode_label(n)) for n in names) + ")"))
+        self._ok(self.conn.uid("STORE", str(uid), "+X-GM-LABELS", f"({self._listed(names)})"))
 
     def archive(self, uids: list[int], label: str, *, undo: bool = False) -> None:
         """Move emails out of the inbox and mark them with a label, or the reverse."""
@@ -314,6 +324,9 @@ class Mailbox:
             self._ok(self.conn.uid("STORE", ids, f"{sign}X-GM-LABELS.SILENT", labels))
 
     def remove_labels(self, uid: int, names: list[str]) -> None:
-        # System labels such as \Inbox are written bare, user labels are quoted.
-        listed = " ".join(n if n.startswith("\\") else quote(encode_label(n)) for n in names)
-        self._ok(self.conn.uid("STORE", str(uid), "-X-GM-LABELS", f"({listed})"))
+        self._ok(self.conn.uid("STORE", str(uid), "-X-GM-LABELS", f"({self._listed(names)})"))
+
+    @staticmethod
+    def _listed(names: list[str]) -> str:
+        """System labels such as \\Inbox are written bare, user labels are quoted."""
+        return " ".join(n if n.startswith("\\") else quote(encode_label(n)) for n in names)

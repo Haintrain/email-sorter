@@ -1,4 +1,4 @@
-"""One daily run: learn from corrections, sort new mail, handle unsubscribes."""
+"""The steps of a daily run: learn from corrections, sort new mail, handle unsubscribes."""
 
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ RECENT = 20  # how many of a sender's emails to look through for an unsubscribe 
 RECHECK_DAYS = 30  # look again at a sender that was in use
 
 EXAMPLES = 30  # how many of the latest corrections to show the AI
+FEW = 5  # up to this many emails, the corrections would cost more than the emails, so
+FEW_EXAMPLES = 8  # only this many are shown
 
 
 def is_due(state: State, hours: float, now: float | None = None) -> bool:
@@ -69,28 +71,82 @@ def clear_read_urgent(box: Mailbox, state: State, categories: Categories) -> int
     return cleared
 
 
+def should_hide(labels: set[str], config: Config) -> bool:
+    shown = labels_to_verdict(labels, config.categories)
+    return bool(shown) and shown[1] != config.categories.urgent and not config.hidden.isdisjoint(shown)
+
+
+def hide(box: Mailbox, state: State, meta: Meta) -> None:
+    """Take an email out of the inbox, once. If the user moves it back, it stays there."""
+    box.remove_labels(meta.uid, [INBOX])
+    state.record_hidden(meta.msgid)
+
+
+def unhide(box: Mailbox, state: State) -> int:
+    """Put everything that was hidden back in the inbox."""
+    back = 0
+    for msgid in state.hidden():
+        uid = box.find(msgid)
+        if uid is not None:
+            box.add_labels(uid, [INBOX])
+            back += 1
+        state.forget_hidden(msgid)
+    return back
+
+
 def tidy(box: Mailbox, state: State, config: Config) -> None:
     """The part of a run that needs no AI, so it can happen at every start of the scheduled task."""
-    learned = learn(box.meta(box.search(f"newer_than:{config.run.lookback_days}d")), state, config.categories)
+    metas = box.meta(box.search(f"newer_than:{config.run.lookback_days}d"))
+    learned = learn(metas, state, config.categories)
     if learned:
         log.info("Learned from %d label changes you made", learned)
     if config.run.read_clears_urgent:
         cleared = clear_read_urgent(box, state, config.categories)
         if cleared:
             log.info("%d emails you have read are no longer %r", cleared, config.categories.urgent)
+    hiding = [m for m in metas if INBOX in m.labels and should_hide(m.labels, config) and not state.is_hidden(m.msgid)]
+    for meta in hiding:
+        hide(box, state, meta)
+    if hiding:
+        log.info("%d emails moved out of the inbox, as set by hide", len(hiding))
+
+
+def unsorted(box: Mailbox, state: State, config: Config, *, dry_run: bool = False) -> list[Meta]:
+    """Inbox mail the AI has not seen, newest first.
+
+    Mail that already has a type and an importance is left as it is and only remembered: the user labelled it, or the
+    app did before it moved to another computer.
+    """
+    metas = box.meta(box.search(f"in:inbox newer_than:{config.run.lookback_days}d"))
+    new = [m for m in metas if INBOX in m.labels and not state.is_sorted(m.msgid)]
+    labelled = {m.msgid for m in new if labels_to_verdict(m.labels, config.categories)}
+    if labelled and not dry_run:
+        for message in box.messages([m.uid for m in new if m.msgid in labelled]):
+            verdict = labels_to_verdict(message.labels, config.categories)
+            if verdict:
+                state.record_sorted(message.msgid, message.sender, message.subject, *verdict)
+    return sorted((m for m in new if m.msgid not in labelled), key=lambda m: -m.uid)
 
 
 def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = False, ask=None) -> Counter:
-    metas = box.meta(box.search(f"newer_than:{config.run.lookback_days}d"))
-    new = [m.uid for m in metas if INBOX in m.labels and not state.is_sorted(m.msgid)]
-    messages = box.messages(sorted(new, reverse=True)[: config.run.max_emails])
-    log.info("%d new emails, sorting %d", len(new), len(messages))
+    new = unsorted(box, state, config, dry_run=dry_run)
+    chosen = new[: config.run.max_emails]
+    log.info("%d new emails, sorting %d", len(new), len(chosen))
+    return sort_these(box, state, config, chosen, dry_run=dry_run, ask=ask)
 
+
+def sort_these(
+    box: Mailbox, state: State, config: Config, metas: list[Meta], *, dry_run: bool = False, ask=None
+) -> Counter:
+    messages = box.messages([m.uid for m in metas])
     categories = config.categories
     fixes = [c for c in state.corrections() if c["type"] in categories.types and c["importance"] in categories.importance]
+    if len(messages) <= FEW:
+        senders = {m.sender for m in messages}
+        fixes = sorted(fixes, key=lambda c: c["sender"] not in senders)[:FEW_EXAMPLES]  # the same senders first
     counts: Counter = Counter()
     for message, type_, importance in classify(
-        messages, config.ai, categories, config.about_me, fixes[:EXAMPLES], ask
+        messages, config.ai, categories, config.about_me, fixes[:EXAMPLES], ask, state.record_usage
     ):
         if importance == categories.urgent and message.seen and config.run.read_clears_urgent:
             importance = categories.read
@@ -98,10 +154,11 @@ def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = Fal
         if dry_run:
             log.info("%-15s %-11s %s | %s", importance, type_, message.sender, message.subject)
             continue
-        box.add_labels(message.uid, [f"Type/{type_}", f"Priority/{importance}"])
+        labels = [f"Type/{type_}", f"Priority/{importance}"]
+        box.add_labels(message.uid, labels)
         state.record_sorted(message.msgid, message.sender, message.subject, type_, importance)
-        if config.run.archive_noise and importance == categories.noise:
-            box.remove_labels(message.uid, [INBOX])
+        if should_hide(set(labels), config):
+            hide(box, state, message)
     return counts
 
 

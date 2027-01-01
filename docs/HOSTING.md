@@ -1,0 +1,79 @@
+# Running it on a server or cloud host
+
+On a server, mail is sorted while your PC is off. The app needs no open port and no domain: it is one small background
+program that connects out to Gmail and to your AI. Any host that runs a container all the time will do. Hosts call this a
+"worker" or "background service". A host that only starts programs for web requests does not fit, except
+[on a schedule](#on-a-schedule-instead).
+
+Run it in **one place only**. When you move it to a server, remove the schedule on your PC with
+`.\scripts\install.ps1 -Uninstall`, or both will pay for sorting the same mail.
+
+## What to give it
+
+| Setting | What it is |
+|---|---|
+| `EMAIL_SORTER_GMAIL_PASSWORD` | a Gmail [app password](https://myaccount.google.com/apppasswords), made just for this server. Secret |
+| `EMAIL_SORTER_API_KEY` | the key for your AI, if it needs one. Secret |
+| `CLAUDE_CODE_OAUTH_TOKEN` | only to use a Claude plan, [see below](#choosing-the-ai). Secret |
+| `EMAIL_SORTER_CONFIG` | the whole text of your `config.toml`, for hosts where you cannot add a file |
+| a disk at `/data` | the app's memory: what is sorted, what you corrected, tokens used. `config.toml` can also be here |
+
+Set the secrets in your host's own secret settings. Never put them in `config.toml`, the image or the repository.
+
+Without a disk at `/data` the app still works, because labels are in Gmail, but it forgets your corrections, your token count
+and your answers about unsubscribing at every restart. The image runs as user 1000, which needs to be able to write there.
+
+## Choosing the AI
+
+All of these go under `[ai]` in the settings:
+
+| AI | Settings |
+|---|---|
+| OpenAI, Gemini, OpenRouter or any other OpenAI-compatible service | `backend = "endpoint"`, with `base_url` and `model` |
+| Claude with an API key | `backend = "api"` |
+| Ollama in a container next to this one | `backend = "ollama"`, `base_url = "http://ollama:11434"`, `model` |
+| Claude with a Claude plan | `backend = "claude-code"`, and the image built with `--target claude-code` |
+
+For a Claude plan, run `claude setup-token` on your PC and give the result to the server as `CLAUDE_CODE_OAUTH_TOKEN`. It
+lasts [one year](https://code.claude.com/docs/en/team#generate-a-long-lived-token). For a ChatGPT plan there is no such
+choice here: use an API key.
+
+## With Docker Compose
+
+On any server with Docker:
+
+```
+git clone https://github.com/Haintrain/email-sorter
+cd email-sorter
+cp config.example.toml config.toml      # then put in your address and choose the AI
+nano .env                               # EMAIL_SORTER_GMAIL_PASSWORD=...  and the key, one per line
+chmod 600 .env
+docker compose up -d --build
+docker compose logs -f
+```
+
+Both files are ignored by git. After changing `config.toml`, run `docker compose restart`. Other commands work inside it:
+
+```
+docker compose exec email-sorter email-sorter status
+docker compose exec email-sorter email-sorter ai --test
+docker compose exec email-sorter email-sorter tell "Mail from my landlord is 1 Act now"
+```
+
+## On other hosts
+
+Point the host at this repository's `Dockerfile`, choose a worker or background service with one instance, set the
+variables above, and attach a disk at `/data`.
+
+To keep what the app learned on your PC, stop it there and copy `state.db` and `preferences.txt` from
+`%LOCALAPPDATA%\email-sorter` to `/data`. Without them it starts fresh, but leaves mail that already has labels alone.
+
+## On a schedule instead
+
+If your host offers scheduled jobs, `email-sorter run` in place of `watch` sorts what is new and stops. It does nothing
+if the last full run was under `min_hours_between_runs` ago, so lower that, or use `run --force`, for a job that runs more often.
+
+## What changes for your privacy
+
+The server holds a password to your whole mailbox, and email text passes through it. Pick a host you trust with that. If in
+doubt, [revoke the app password](https://myaccount.google.com/apppasswords): the server is locked out at once.

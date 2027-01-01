@@ -3,7 +3,8 @@
 ## Goal
 
 Keep a very full Gmail inbox usable without daily effort: every new email sorted by type and importance, and fewer
-emails arriving from services that are not used. It should run by itself about once a day when the PC is on.
+emails arriving from services that are not used. It should run by itself, about once a day or as
+mail arrives, on the PC or on a server.
 
 ## How a run works
 
@@ -15,11 +16,17 @@ emails arriving from services that are not used. It should run by itself about o
 5. The app adds the labels.
 6. It counts mail per sender over 180 days and suggests senders to unsubscribe from.
 
+With `watch`, the app stays connected instead. Every minute it asks Gmail for news, which uses no AI. New mail is sorted at
+once, steps 2 and 6 still happen, and the full run is done when it is due.
+
 ## Decisions
 
 | Question | Choice | Why |
 |---|---|---|
-| Where it runs | On the PC, from Task Scheduler | Asked for, and mail stays between the PC, Gmail and the chosen AI |
+| Where it runs | On the PC, from Task Scheduler. Or in a container | The PC keeps mail between it, Gmail and the chosen AI. A server also works while the PC is off |
+| Noticing new mail | Ask Gmail over the open connection once a minute | No Google Cloud project or public address needed, a dead connection shows within a minute, and mail that arrives together shares one question |
+| Cost of sorting on arrival | A daily token limit, fewer corrections shown with small batches, and one try per email | One email alone costs about four times its share of a full batch |
+| Hidden mail | Out of the inbox, still under its label | Nothing is lost, and it works in every mail app |
 | Gmail access | IMAP with an app password | Two minutes to set up. A personal Google API app in testing mode has to be signed in again every 7 days |
 | AI access | Claude Code by default. Also Codex, the Claude API, any OpenAI-compatible server, or Ollama | No extra bill by default, and nobody is tied to one company. A model on the PC keeps email text at home |
 | Default Claude model | Sonnet, with one line of instructions instead of Claude Code's own | Sorting is a light job, and this uses less of the plan |
@@ -41,6 +48,7 @@ emails arriving from services that are not used. It should run by itself about o
 - [x] **2. First real run on the PC:** sorting, unsubscribing and the daily schedule in use on a real inbox.
 - [x] **Editable types and importance, and a choice of AI.**
 - [x] **Clearing the inbox:** `archive` moves mail older than a chosen age out of the inbox, and can undo it.
+- [x] **Sorting on arrival, hiding chosen labels, and hosting in a container.**
 - [ ] **3. The backlog:** old mail is far too much to send to an AI one by one. Sort it by sender instead: archive
   everything old from senders you unsubscribed from, after showing the counts.
 - [ ] **4. Follow-up:** notice senders that keep writing after an unsubscribe and offer to filter them.

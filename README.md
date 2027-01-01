@@ -3,11 +3,13 @@
 [![Tests](https://github.com/Haintrain/email-sorter/actions/workflows/test.yml/badge.svg)](https://github.com/Haintrain/email-sorter/actions/workflows/test.yml)
 
 Sorts your Gmail by type and importance with an AI of your choice, and helps you unsubscribe from senders you never open.
-It runs by itself about once a day while your Windows PC is on.
+It runs by itself on your Windows PC, or on a server: once a day, or as each email arrives.
 
 - **Your categories.** Start with the built-in types and importance levels, or [write your own](#your-own-types-and-importance).
 - **Your AI.** Use a Claude or ChatGPT plan, an API key for almost any service, or a model on your own PC.
   [See the choices](#choose-your-ai).
+- **Your pace.** Sort once a day for the fewest tokens, or [as mail arrives](#sort-mail-as-it-arrives), with a daily limit.
+- **A quieter inbox.** [Hide the types you choose](#hide-mail-until-you-want-it) until you want to see them.
 - **Your decision.** It never deletes mail, and by default it asks before it unsubscribes from anything.
 
 You use it from Gmail itself, on any device, through labels:
@@ -29,7 +31,7 @@ If a label is wrong, change it in Gmail. The next run learns from the change.
 
 ## How it is built
 
-Python, with `keyring` as the only required dependency. Windows Task Scheduler starts it, Gmail is reached over IMAP, and
+Python, with `keyring` as the only required dependency. Windows Task Scheduler or a container starts it, Gmail is reached over IMAP, and
 the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible API, or a model on your own PC.
 
 - **Email text is treated as hostile.** The AI reads it with no way to run commands, read files or go online, and
@@ -42,6 +44,7 @@ the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible AP
 | Code in `src/email_sorter/` | Does |
 |---|---|
 | `run.py` | the steps of a daily run |
+| `watch.py` | staying connected and sorting mail as it arrives |
 | `classify.py` | the prompt, and checking the answers |
 | `ai.py` | the ways to reach an AI |
 | `mailbox.py` | Gmail over IMAP: search, labels, parsing |
@@ -77,6 +80,39 @@ The install script also adds a Windows scheduled task. It starts 3 minutes after
 that. New mail is sorted if the last full run was over 20 hours ago; the other starts only pick up your label changes and
 clear `Act now` from mail you have read. If the PC was off for days, the next run catches up on
 the last 14 days, up to 200 emails at a time.
+
+## Sort mail as it arrives
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -OnArrival
+```
+
+The app then keeps running while you are signed in, and labels new mail within a minute or two. It picks up again by itself
+after sleep or a lost connection, and still does the daily run. Run the script without `-OnArrival` to go back to once a day.
+
+**It uses more tokens**, because every question to the AI repeats the instructions:
+
+| | Tokens per email, roughly |
+|---|---|
+| Once a day, 25 emails at a time | 300 |
+| On arrival, one email at a time | 1,000 to 1,500 |
+
+These are estimates: `email-sorter status` shows what you really use. Under `[watch]` in the settings, `daily_tokens` is the
+most to use in 24 hours (100,000 to begin with). After that, new mail waits for the daily run. A higher `every_minutes` sorts
+more emails per question, which costs less.
+
+To have mail sorted while your PC is off, [run it on a server](docs/HOSTING.md). It works with any of the AIs below except
+a ChatGPT plan.
+
+## Hide mail until you want it
+
+```
+email-sorter hide "4 Noise" "3 Low" Promotions
+```
+
+Mail with any of these types or importance levels leaves the inbox when it is sorted. Nothing is deleted: click the label in
+Gmail to see it, and it still shows up in search. `Act now` mail always stays in the inbox. If you move an email back, it
+stays there. Each use replaces the earlier choice, and `email-sorter hide --undo` puts everything back.
 
 ## Choose your AI
 
@@ -129,12 +165,14 @@ set `EMAIL_SORTER_API_KEY`. Plain `http://` addresses are accepted only on your 
 ```
 email-sorter run --force     sort now
 email-sorter run --dry-run   show the sorting, change nothing
+email-sorter watch           stay running and sort mail as it arrives
+email-sorter hide ...        keep some types or importance levels out of the inbox (--undo puts mail back)
 email-sorter tell "..."      say how to sort something, in your own words
 email-sorter ai              choose which AI does the sorting (--test tries the current one)
 email-sorter edit            change the types, importance levels and other settings
 email-sorter review          go through the unsubscribe suggestions one by one
 email-sorter archive --days 21   move older mail out of the inbox (--dry-run counts, --undo puts it back)
-email-sorter status          last run, last problem, totals
+email-sorter status          last run, last problem, tokens used, totals
 ```
 
 Settings are in `%LOCALAPPDATA%\email-sorter\config.toml`. [config.example.toml](config.example.toml) lists them all.
@@ -144,7 +182,7 @@ What you `tell` it is in
 ## What it can and cannot do
 
 - **It never deletes mail.** By default it only adds labels. `archive` moves old mail to All Mail and labels it
-  `Archived by Email Sorter`. `archive_noise = true` also moves the lowest importance out of the inbox.
+  `Archived by Email Sorter`. `hide` keeps the kinds of mail you choose out of the inbox.
 - **Unsubscribing waits for your yes.** `mode = "auto"` under `[unsubscribe]` removes that step.
 - It unsubscribes by the sender's one-click link, or by sending their unsubscribe address an email from you. If a sender
   offers only a web page, `email-sorter review` lists the link for you to open.

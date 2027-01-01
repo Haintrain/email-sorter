@@ -12,12 +12,27 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from .config import ANTHROPIC_URL, AIConfig, ai_key, is_local
+from .config import ANTHROPIC_URL, KEY_ENV, PASSWORD_ENV, AIConfig, ai_key, is_local
 
 CLAUDE_MODEL = "claude-sonnet-5-6"  # sorting is a light job, so not the largest model
 SYSTEM = "You sort email. Answer with only the JSON the user asks for."
 OLLAMA_URL = "http://localhost:11434"
 TIMEOUT = 600  # seconds for one batch; a local model on a PC without a graphics card is slow
+
+
+
+class Reply(str):
+    """The AI's text, with the tokens it took if the AI said so. Input includes anything read from a cache."""
+
+    input = output = 0
+
+    @classmethod
+    def of(cls, text: str, input_: object, output: object) -> Reply:
+        reply = cls(text)
+        if type(input_) is int and type(output) is int:
+            reply.input, reply.output = input_, output
+        return reply
+
 
 Ask = Callable[[str, dict], str]
 
@@ -71,7 +86,7 @@ def find_codex() -> str | None:
 
 def _run(name: str, command: list[str], prompt: str, folder: str, without: tuple[str, ...]):
     """Run in an empty folder. `without` names keys that would bill an API instead of using the plan."""
-    env = {k: v for k, v in os.environ.items() if k not in without}
+    env = {k: v for k, v in os.environ.items() if k not in (*without, PASSWORD_ENV, KEY_ENV)}
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     try:
         return subprocess.run(
@@ -80,6 +95,12 @@ def _run(name: str, command: list[str], prompt: str, folder: str, without: tuple
         )  # fmt: skip
     except subprocess.TimeoutExpired as e:
         raise ClassifyError(f"{name} took more than {TIMEOUT // 60} minutes to answer") from e
+
+
+def _claude_tokens(usage) -> tuple[int, int]:
+    usage = usage if isinstance(usage, dict) else {}
+    parts = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    return sum(usage.get(p) or 0 for p in parts), usage.get("output_tokens") or 0
 
 
 def ask_claude_code(prompt: str, model: str) -> str:
@@ -102,7 +123,7 @@ def ask_claude_code(prompt: str, model: str) -> str:
         raise ClassifyError(f"Claude Code failed: {(done.stderr or done.stdout).strip()[:300]}") from e
     if reply.get("is_error") or "result" not in reply:
         raise ClassifyError(f"Claude Code failed: {str(reply.get('result'))[:300]}")
-    return reply["result"]
+    return Reply.of(reply["result"], *_claude_tokens(reply.get("usage")))
 
 
 # Codex has no single switch for "no tools". Without these it cannot run commands, read files or go online.
@@ -210,7 +231,9 @@ class Endpoint:
             raise ClassifyError(f"{self.url} did not answer in the expected form: {str(reply)[:300]}") from e
         if not isinstance(text, str):
             raise BadReply("The AI gave an empty answer")
-        return text
+        usage = reply.get("usage")
+        usage = usage if isinstance(usage, dict) else {}
+        return Reply.of(text, usage.get("prompt_tokens"), usage.get("completion_tokens"))
 
 
 def ask_ollama(prompt: str, schema: dict, model: str, base_url: str) -> str:
@@ -231,7 +254,7 @@ def ask_ollama(prompt: str, schema: dict, model: str, base_url: str) -> str:
     text = message.get("content") if isinstance(message, dict) else None
     if not text:
         raise BadReply("The AI gave an empty answer")
-    return text
+    return Reply.of(text, reply.get("prompt_eval_count"), reply.get("eval_count"))
 
 
 def list_models(backend: str, base_url: str, key: str | None) -> list[str]:
@@ -267,4 +290,5 @@ def ask_claude_api(prompt: str, schema: dict, model: str, key: str) -> str:
         raise ClassifyError("Could not reach the Claude API") from e
     if response.stop_reason != "end_turn":
         raise ClassifyError(f"The Claude API stopped early: {response.stop_reason}")
-    return next(block.text for block in reversed(response.content) if block.type == "text")
+    text = next(block.text for block in reversed(response.content) if block.type == "text")
+    return Reply.of(text, *_claude_tokens(response.usage.model_dump()))
