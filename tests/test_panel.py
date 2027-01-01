@@ -283,3 +283,26 @@ def test_statistics_add_up(browser, box):
 
 def test_statistics_of_an_empty_mailbox(browser):
     assert browser.get("stats")["received"] == 0
+
+
+def test_opening_an_email_does_not_wait_for_the_counting(browser, box, monkeypatch):
+    started, finish = threading.Event(), threading.Event()
+    real = box.with_label
+
+    def slow(*args):
+        started.set()
+        finish.wait(5)
+        return real(*args)
+
+    monkeypatch.setattr(box, "with_label", slow)
+    counting = threading.Thread(target=browser.send, args=("GET", "/api/unread"))
+    counting.start()
+    assert started.wait(5)
+    uid = max(box.mails)
+    first = browser.get("letter", id=box.mails[uid][0].msgid)
+    assert counting.is_alive()
+    finish.set()
+    counting.join()
+    browser.post("mail", id=first["id"], seen=not first["seen"], inbox=False)
+    again = browser.get("letter", id=first["id"])
+    assert again["seen"] is not first["seen"] and not again["inbox"]
