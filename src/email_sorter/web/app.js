@@ -117,6 +117,7 @@ function drawRail() {
           item("#/", "New mail", { count: news.emails?.filter((mail) => !isHidden(mail)).length }),
           item("#/unsubscribe", "Unsubscribe", { count: status.suggestions }),
           item("#/statistics", "Statistics"),
+          status.junk ? item("#/junk", "All-time junk mail") : "",
           item("#/sorting", "How mail is sorted"),
           item("#/activity", "Activity"),
           item("#/settings", "Settings"),
@@ -258,6 +259,8 @@ async function unsubscribePage() {
     ].filter(Boolean));
 }
 
+const tile = (label, value, detail) => h("div", { class: "tile" }, h("span", { class: "small soft" }, label), h("b", {}, value), h("span", { class: "small soft" }, detail));
+
 // statistics
 
 async function statisticsPage() {
@@ -267,7 +270,6 @@ async function statisticsPage() {
     return;
   }
   const { opening, sorted } = data;
-  const tile = (label, value, detail) => h("div", { class: "tile" }, h("span", { class: "small soft" }, label), h("b", {}, value), h("span", { class: "small soft" }, detail));
   const two = [{ name: "Opened", color: "--series-1" }, { name: "Not opened", color: "--series-1-light" }];
   const one = [{ name: "Emails", color: "--series-1" }];
   const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -315,6 +317,38 @@ async function statisticsPage() {
       card("Sorted by importance", bars(sorted.importance.map((t) => ({ label: t.name, value: t.count }))),
         h("p", { class: "small soft" }, `${many(sorted.total, "email")} sorted, and you corrected ${number(sorted.corrected)}. ${number(sorted.tokens)} tokens in the last 30 days.`))) : null,
     h("p", { class: "small soft" }, "Gmail does not say when an email is opened. The app notices it within about a minute while it runs, on any device, and leaves out the ones it could not time. Reading only the notification does not count as opening, and marking as read does."),
+  );
+}
+
+// all-time junk mail
+
+async function junkPage() {
+  const data = await load("junk");
+  if (!data.total) {
+    page("All-time junk mail", "", card("No list yet", h("p", { class: "soft" }, "This page looks back at old promotions from a list in the app's data folder, and there is none. The README says what the list looks like.")));
+    return;
+  }
+  const day = (text) => date(new Date(`${text}T00:00`) / 1000, { day: "numeric", month: "long", year: "numeric" });
+  const small = innerWidth < 600, one = [{ name: "Emails", color: "--series-1" }];
+  const years = data.years.map((y) => ({ label: String(y.year), parts: [y.count] }));
+  const room = small ? 7 : 20; // labels that fit under the columns
+  const from = (s) => (s.first === s.last ? String(s.first) : `${s.first} to ${s.last}`);
+
+  page("All-time junk mail", "Promotions you never opened and that were over a year old when this list was made. It is not all your mail, and it changes nothing in the statistics or suggestions.",
+    h("div", { class: "tiles five" },
+      tile("Never opened", number(data.total), `${day(data.first)} to ${day(data.last)}`),
+      tile("Senders", number(data.senders), `from ${many(data.addresses, "address", "addresses")}`),
+      tile("Emails a day", number(data.per_day), "on average, from the first to the last"),
+      tile("Worst day", number(data.worst_day.count), day(data.worst_day.day)),
+      tile("Longest run", number(data.streak.days), `${data.streak.days === 1 ? "day" : "days in a row"} with junk, ${day(data.streak.from)} to ${day(data.streak.to)}`)),
+    card("Emails per year", columns(years, one, { every: Math.ceil(years.length / room), width: small ? 400 : 860, name: "Unopened promotions per year" }),
+      asTable(["Year", "#Emails"], years.map((y) => [y.label, number(y.parts[0])]))),
+    card("The worst senders of all time",
+      table(["Sender", "Years", "#Emails"], data.top.map((s) => [
+        [h("strong", {}, s.name), h("div", { class: "small soft" }, s.sites.join(", "))], from(s), number(s.count)])),
+      h("p", { class: "small soft" }, "A sender is a website. Websites that wrote under the same name count as one, so a company that changed its address is not split.")),
+    card("The worst sender of each year",
+      table(["Year", "Sender", "#Emails"], data.years.filter((y) => y.worst).map((y) => [String(y.year), y.worst.name, number(y.worst.count)]))),
   );
 }
 
@@ -534,6 +568,7 @@ const PAGES = {
   "": mailPage,
   unsubscribe: unsubscribePage,
   statistics: statisticsPage,
+  junk: junkPage,
   sorting: sortingPage,
   activity: activityPage,
   settings: settingsPage,

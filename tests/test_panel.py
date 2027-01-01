@@ -6,7 +6,7 @@ import urllib.parse
 from contextlib import closing
 
 import pytest
-from demo import ADDRESS, DemoBox, demo_ai
+from demo import ADDRESS, DemoBox, demo_ai, write_junk
 
 from email_sorter import config as cfg
 from email_sorter import panel as p
@@ -243,3 +243,13 @@ def test_statistics_add_up(browser, box):
 
 def test_statistics_of_an_empty_mailbox(browser):
     assert browser.get("stats")["received"] == 0
+
+
+def test_old_junk_has_a_page_of_its_own(browser, home):
+    assert not browser.get("status")["junk"] and browser.get("junk") == {"total": 0}
+    before = browser.get("stats"), browser.get("senders")
+    total = write_junk(home)
+    data = browser.get("junk")
+    assert browser.get("status")["junk"] and data["total"] == total == sum(y["count"] for y in data["years"])
+    assert data["top"][0]["name"] == "Bramble" and data["top"][0]["sites"] == ["bramble.example", "bigbramble.example"]
+    assert (browser.get("stats"), browser.get("senders")) == before
