@@ -5,3 +5,7 @@ __pycache__/
 config.toml
 *.db
 *.log
+*.log.*
+preferences.txt
+.env
+.env.*
