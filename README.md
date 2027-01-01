@@ -94,10 +94,10 @@ after sleep or a lost connection, and still does the daily run. Run the script w
 
 | | Tokens per email, roughly |
 |---|---|
-| Once a day, 25 emails at a time | 300 |
-| On arrival, one email at a time | 1,000 to 1,500 |
+| Once a day, 25 emails at a time | 400 |
+| On arrival, one email at a time | 1,600 |
 
-These are estimates: `email-sorter status` shows what you really use. Under `[watch]` in the settings, `daily_tokens` is the
+Measured with Claude Sonnet through Claude Code. `email-sorter status` shows what you really use. Under `[watch]` in the settings, `daily_tokens` is the
 most to use in 24 hours (100,000 to begin with). After that, new mail waits for the daily run. A higher `every_minutes` sorts
 more emails per question, which costs less.
 
