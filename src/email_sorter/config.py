@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import re
@@ -14,13 +13,13 @@ from urllib.parse import urlsplit
 import keyring
 import keyring.errors
 
+from .contract import is_local
+
 SERVICE = "email-sorter"
-ANTHROPIC_URL = "https://api.anthropic.com"
 # For servers and containers, which have no credential store and often no easy way to edit a file.
 SETTINGS_ENV = "EMAIL_SORTER_CONFIG"  # the whole text of config.toml
 PASSWORD_ENV = "EMAIL_SORTER_GMAIL_PASSWORD"
 KEY_ENV = "EMAIL_SORTER_API_KEY"
-BACKENDS = ("auto", "claude-code", "codex", "api", "endpoint", "ollama")
 
 # The defaults. [types] and [importance] in config.toml replace them.
 TYPES = {
@@ -93,6 +92,14 @@ class UnsubscribeConfig:
     min_emails: int = 5
     max_read_rate: float = 0.10
     max_senders_per_run: int = 25
+    daily_limit: int = 50
+
+
+@dataclass
+class ModulesConfig:
+    """What the user allowed, by module name. None: settings from before there were permissions."""
+
+    allowed: list[str] | None = None
 
 
 @dataclass
@@ -133,6 +140,7 @@ class Config:
     ai: AIConfig = field(default_factory=AIConfig)
     categories: Categories = field(default_factory=Categories)
     unsubscribe: UnsubscribeConfig = field(default_factory=UnsubscribeConfig)
+    modules: ModulesConfig = field(default_factory=ModulesConfig)
 
     @property
     def hidden(self) -> set[str]:
@@ -168,17 +176,6 @@ def _names(table, section: str, least: int, most: int) -> dict[str, str]:
     return table
 
 
-def is_local(url: str) -> bool:
-    """On this PC, the home network, or a private network between containers."""
-    host = urlsplit(url).hostname or ""
-    try:
-        address = ipaddress.ip_address(host)
-        return address.is_private or address.is_loopback
-    except ValueError:
-        # A name without a dot is never a public address. Container networks use them, such as http://ollama:11434.
-        return bool(host) and ("." not in host or host.endswith((".local", ".localhost", ".internal")))
-
-
 def clean_url(url: str) -> str:
     """Accepts the address with or without the last part, as providers write it both ways."""
     url = url.strip().rstrip("/").removesuffix("/chat/completions")
@@ -198,20 +195,25 @@ def clean_url(url: str) -> str:
 
 
 def _ai(data: dict) -> AIConfig:
+    from . import layer  # it reads settings itself, so it cannot be imported before them
+
     ai = _section(AIConfig, data, "ai")
-    if ai.backend not in BACKENDS:
-        raise ConfigError(f"ai.backend must be one of: {', '.join(BACKENDS)}")
+    if not isinstance(ai.backend, str) or not isinstance(ai.model, str) or not isinstance(ai.base_url, str):
+        raise ConfigError("ai.backend, ai.model and ai.base_url must be in quotes")
     if ai.base_url:
-        if ai.backend not in ("endpoint", "ollama"):
-            raise ConfigError('ai.base_url only works with backend = "endpoint" or "ollama"')
         ai.base_url = clean_url(ai.base_url)
-    elif ai.backend == "endpoint":
-        raise ConfigError('ai.backend = "endpoint" needs a base_url. Choose the AI in the control panel, or with: email-sorter ai')
-    if ai.backend in ("endpoint", "ollama") and not ai.model:
-        raise ConfigError(f'ai.backend = "{ai.backend}" needs a model. Choose the AI in the control panel, or with: email-sorter ai')
+    layer.check_ai(ai)
     if type(ai.batch_size) is not int or ai.batch_size < 1:
         raise ConfigError("ai.batch_size must be 1 or more")
     return ai
+
+
+def _modules(data: dict) -> ModulesConfig:
+    modules = _section(ModulesConfig, data, "modules")
+    names = modules.allowed
+    if names is not None and not (isinstance(names, list) and all(isinstance(name, str) for name in names)):
+        raise ConfigError('modules.allowed must be a list, such as ["gmail", "ollama"]')
+    return modules
 
 
 def _watch(data: dict) -> WatchConfig:
@@ -254,9 +256,12 @@ def parse(text: str) -> Config:
             importance=_names(raw.get("importance", dict(IMPORTANCE)), "importance", 3, 9),
         ),
         unsubscribe=_section(UnsubscribeConfig, raw.get("unsubscribe", {}), "unsubscribe"),
+        modules=_modules(raw.get("modules", {})),
     )
     if config.unsubscribe.mode not in ("review", "auto", "off"):
         raise ConfigError('unsubscribe.mode must be "review", "auto" or "off"')
+    if type(config.unsubscribe.daily_limit) is not int or config.unsubscribe.daily_limit < 0:
+        raise ConfigError("unsubscribe.daily_limit must be a whole number")
     check_hide(config.run.hide, config.categories)
     return config
 
@@ -332,7 +337,7 @@ def with_top(text: str, **values: str) -> str:
 
 
 def with_options(text: str, name: str, **values) -> str:
-    """The settings with some values of [run], [watch] or [unsubscribe] changed."""
+    """The settings with some values of one section changed."""
     expected = parse(text)
     for key, value in values.items():
         setattr(getattr(expected, name), key, value)
@@ -394,7 +399,7 @@ def read_settings() -> str:
         return os.environ[SETTINGS_ENV]
     path = settings_file()
     if not path.exists():
-        raise ConfigError(f"Not set up yet. Open the control panel, or run: email-sorter setup")
+        raise ConfigError("Not set up yet. Open the control panel, or run: email-sorter setup")
     return path.read_text(encoding="utf-8-sig")  # some Windows editors put a mark in front
 
 

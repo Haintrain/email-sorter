@@ -33,6 +33,10 @@ active_days = 30              # ignore senders that have not written for this lo
 min_emails = 5                # ignore senders that write less often than this in the window
 max_read_rate = 0.10          # suggest only if you opened at most this share
 max_senders_per_run = 25      # how many senders to check in one run
+daily_limit = 50              # most senders to unsubscribe from in 24 hours
+
+[modules]                     # what you allow. `email-sorter allow` lists what each one gets and where that goes
+allowed = ["gmail"]           # add your AI, such as "claude-code" or "endpoint", and "one-click" to unsubscribe by link
 
 # These two lists become your Gmail labels: change, add or remove lines. The text after = tells the AI what belongs there.
 

@@ -12,7 +12,7 @@ from email_sorter import config as cfg
 from email_sorter import panel as p
 from email_sorter import stats
 from email_sorter import state as st
-from email_sorter.mailbox import INBOX
+from email_sorter.contract import INBOX, MailRefused
 from email_sorter.run import run, scan, watch_opens
 from email_sorter.state import State
 
@@ -20,7 +20,7 @@ from email_sorter.state import State
 class Browser:
     def __init__(self, server):
         self.port, self.cookie = server.server_address[1], ""
-        self.host = f"{p.HOST}:{self.port}"
+        self.host, self.panel = f"{p.HOST}:{self.port}", server.panel
 
     def send(self, method, path, body=None, **headers):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
@@ -111,7 +111,7 @@ def test_it_knows_no_other_files(browser):
 
 def test_only_new_mail_is_listed_hidden_mail_too(browser, box):
     with closing(memory()) as state:
-        run(box, state, cfg.load(), "pw", ask=demo_ai)
+        run(box, state, cfg.load(), ask=demo_ai)
     new = browser.get("mail")
     shown = {int(m["id"]): m for m in new["emails"]}
     recent = time.time() - 14 * 86400
@@ -202,7 +202,7 @@ def test_unsubscribing(browser, monkeypatch):
     state = memory()
     for address in ("a@x.example", "b@x.example"):
         state.set_sender(address, st.SUGGESTED, name="X", received=9)
-    monkeypatch.setattr(p, "unsubscribe_from", lambda box, s, c, pw, a: s.set_sender(a, st.UNSUBSCRIBED, detail="ok"))
+    monkeypatch.setattr(p, "unsubscribe_from", lambda box, s, c, a: s.set_sender(a, st.UNSUBSCRIBED, detail="ok"))
     assert browser.post("senders", address="a@x.example", action="unsubscribe")["status"] == "unsubscribed"
     browser.post("senders", address="b@x.example", action="keep")
     browser.post("senders", 400, address="x in:anywhere", action="unsubscribe")
@@ -246,10 +246,54 @@ def test_statistics_of_an_empty_mailbox(browser):
 
 
 def test_old_junk_has_a_page_of_its_own(browser, home):
-    assert not browser.get("status")["junk"] and browser.get("junk") == {"total": 0}
+    assert not browser.get("status")["junk"] and browser.get("junk") == {"total": 0, "blocked": []}
     before = browser.get("stats"), browser.get("senders")
     total = write_junk(home)
     data = browser.get("junk")
     assert browser.get("status")["junk"] and data["total"] == total == sum(y["count"] for y in data["years"])
     assert data["top"][0]["name"] == "Bramble" and data["top"][0]["sites"] == ["bramble.example", "bigbramble.example"]
     assert (browser.get("stats"), browser.get("senders")) == before
+
+
+# --- modules, and taking everything along
+
+
+def test_a_permission_can_be_taken_back(browser, home):
+    write_junk(home)
+    assert browser.get("junk")["total"] and all(m["allowed"] for m in browser.get("modules")["modules"] if m["used"])
+    browser.post("modules", name="junk-list", allowed=False)
+    assert browser.get("junk") == {"total": 0, "blocked": ["junk-list"]} and list(home.glob("*.csv"))
+    browser.post("modules", name="gmail", allowed=False)
+    assert "not allowed" in browser.send("GET", "/api/mail")[1]
+    browser.post("modules", 400, name="nonsense", allowed=True)
+
+
+def test_using_no_ai(browser):
+    browser.post("ai", backend="off")
+    assert "switched off" in browser.get("status")["ai_problem"] and browser.get("ai")["backend"] == "off"
+    assert browser.send("GET", "/api/preview")[0] == 400 and browser.get("mail")["total"]
+
+
+def test_a_refused_sign_in_waits_for_the_user(browser, monkeypatch):
+    tries = []
+    monkeypatch.setattr(browser.panel.mail, "connect", lambda *_: tries.append(1) or (_ for _ in ()).throw(MailRefused("wrong password")))
+    for _ in range(3):
+        assert "wrong password" in browser.send("GET", "/api/mail")[1]
+    assert len(tries) == 1
+    browser.post("control", action="sort")
+    browser.send("GET", "/api/mail")
+    assert len(tries) == 2
+
+
+def test_export_and_import(browser, home):
+    conn = http.client.HTTPConnection("127.0.0.1", browser.port)
+    conn.request("GET", "/api/export", headers={"Host": browser.host, "Cookie": browser.cookie})
+    data = conn.getresponse().read()
+    conn.close()
+    cfg.write_settings('email = "other@x.example"\n')
+    header = {"X-Email-Sorter": "1"}
+    assert browser.send("POST", "/api/import", data)[0] == 403 and browser.send("POST", "/api/import", b"x", **header)[0] == 400
+    assert browser.send("POST", "/api/import", data, **header)[0] == 200
+    assert browser.get("status")["email"] == ADDRESS and browser.get("status")["paused"]
+    browser.cookie = ""
+    assert browser.send("GET", "/api/export")[0] == 401

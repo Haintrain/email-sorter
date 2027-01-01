@@ -2,25 +2,22 @@
 
 from __future__ import annotations
 
-import http.client
-import ipaddress
 import re
-import smtplib
-import socket
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from email.message import EmailMessage
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .config import UnsubscribeConfig
-from .mailbox import Mailbox, Message, SenderLine
+from .contract import MailBox, MailError, MailRefused, Message, Query, RequestFailed, SenderLine
 
 ADDRESS = re.compile(r"[a-z0-9._%+=\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)+")
 SECOND_LEVEL = {"com", "co", "net", "org", "edu", "gov", "ac"}
 PERSONAL_DOMAINS = {
     "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "proton.me",
 }  # fmt: skip
-PURCHASE = '{subject:receipt subject:invoice subject:"order confirmation" subject:"your order" subject:booking subject:payment}'
+REFUSALS = (401, 403, 429)
 
 
 @dataclass
@@ -36,6 +33,7 @@ class SenderStats:
 class Result:
     status: str  # "done", "manual" or "failed"
     detail: str
+    stop: bool = False  # the mail provider refused, so nobody else should be written to either
 
 
 def organisation(address: str) -> str:
@@ -65,12 +63,12 @@ def is_unread_sender(stats: SenderStats, config: UnsubscribeConfig) -> bool:
     )
 
 
-def evidence_of_use(box: Mailbox, address: str) -> str | None:
+def evidence_of_use(box: MailBox, address: str) -> str | None:
     """A reason to believe the user does use this service, even if they never open its mail."""
     org = organisation(address)
-    if box.search(f"in:sent to:{org}"):
+    if box.search(Query(sent=True, to=org)):
         return f"you have written to {org}"
-    if box.search(f"from:{org} {PURCHASE} newer_than:365d"):
+    if box.search(Query(sender=org, purchase=True, newer_than=365)):
         return f"{org} sent a receipt, order or booking in the last year"
     return None
 
@@ -86,46 +84,6 @@ def parse_header(value: str) -> tuple[str | None, str | None]:
     return web, mail
 
 
-def _public_address(host: str, port: int) -> str:
-    """Resolve once and refuse anything on this PC or the home network."""
-    address = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)[0][4][0]
-    if not ipaddress.ip_address(address).is_global:
-        raise ValueError(f"{host} is not a public address")
-    return address
-
-
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """Connects to the address that was checked, while still verifying the host's certificate."""
-
-    def __init__(self, host: str, port: int, address: str):
-        super().__init__(host, port, timeout=30)
-        self.address = address
-
-    def connect(self) -> None:
-        raw = socket.create_connection((self.address, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
-
-
-def one_click(url: str) -> int:
-    """RFC 8058: one POST, no cookies, redirects not followed. Returns the HTTP status."""
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname:
-        raise ValueError("not an https link")
-    port = parts.port or 443
-    conn = _PinnedHTTPSConnection(parts.hostname, port, _public_address(parts.hostname, port))
-    try:
-        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-        conn.request(
-            "POST",
-            path,
-            body="List-Unsubscribe=One-Click",
-            headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "email-sorter"},
-        )
-        return conn.getresponse().status
-    finally:
-        conn.close()
-
-
 def unsubscribe_mail(target: str, own_address: str) -> EmailMessage:
     parts = urlsplit(target)
     to = unquote(parts.path)
@@ -139,30 +97,29 @@ def unsubscribe_mail(target: str, own_address: str) -> EmailMessage:
     return message
 
 
-def send_mail(message: EmailMessage, own_address: str, password: str) -> None:
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as smtp:
-        smtp.login(own_address, password)
-        smtp.send_message(message)
-
-
-def unsubscribe(message: Message, own_address: str, password: str, *, post=one_click, send=send_mail) -> Result:
+def unsubscribe(message: Message, own_address: str, *, post: Callable[[str], int] | None, send) -> Result:
+    """Ask the sender's website if `post` is given, or else send the email that their mail asks for."""
     if not message.authenticated:
-        return Result("failed", "Gmail could not confirm who sent this, so answering could invite more spam")
+        return Result("failed", "The mail provider could not confirm who sent this, so answering could invite more spam")
     web, mail = parse_header(message.unsubscribe)
     problem = ""
-    if web and message.unsubscribe_post.lower() == "list-unsubscribe=one-click":
+    if post and web and message.unsubscribe_post.lower() == "list-unsubscribe=one-click":
         try:
             status = post(web)
             if 200 <= status < 300:
                 return Result("done", "one-click unsubscribe")
+            if status in REFUSALS:  # they said no, so the app does not look for a way around it
+                return Result("manual", web)
             problem = f"their site answered {status}"
-        except (OSError, ValueError, http.client.HTTPException) as e:
+        except RequestFailed as e:
             problem = str(e)
     if mail:
         try:
-            send(unsubscribe_mail(mail, own_address), own_address, password)
+            send(unsubscribe_mail(mail, own_address))
             return Result("done", "sent an unsubscribe email")
-        except (OSError, ValueError, smtplib.SMTPException) as e:
+        except MailRefused as e:
+            return Result("failed", str(e), stop=True)
+        except (ValueError, MailError) as e:
             problem = str(e)
     if web:
         return Result("manual", web)

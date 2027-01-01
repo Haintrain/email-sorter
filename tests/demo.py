@@ -14,7 +14,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from email_sorter import config as cfg
-from email_sorter.mailbox import INBOX, MailError, Meta, SenderLine, parse_message
+from email_sorter.contract import INBOX, MailError, Meta, Query, SenderLine
+from email_sorter.modules.gmail import parse_message, search_text
 
 ADDRESS = "sam@gmail.example"
 # sender, name, subject, type, importance, how often it is opened, emails per month
@@ -89,7 +90,7 @@ class DemoBox:
     def search(self, query):
         import re
 
-        found, now = [], time.time()
+        query, found, now = search_text(query), [], time.time()
         age = re.search(r"newer_than:(\d+)d", query)
         older = re.search(r"older_than:(\d+)d", query)
         sender = re.search(r"(?<!\S)from:(\S+)", query)
@@ -109,8 +110,8 @@ class DemoBox:
                 found.append(uid)
         return found
 
-    def with_label(self, name, query=""):
-        return [u for u in self.search(query) if name in self.mails[u][0].labels]
+    def with_label(self, name, query=None):
+        return [u for u in self.search(query or Query()) if name in self.mails[u][0].labels]
 
     def read_with_label(self, name):
         return [u for u in self.with_label(name) if self.mails[u][0].seen]

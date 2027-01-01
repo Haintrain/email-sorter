@@ -7,55 +7,44 @@ import email
 import email.policy
 import imaplib
 import re
+import smtplib
 import time
-from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import parseaddr
 from html.parser import HTMLParser
 from urllib.parse import quote as quote_url
 
-INBOX = "\\Inbox"
+from ..contract import (
+    INBOX, MailError, MailLost, MailRefused, Message, Meta, Module, Query, SenderLine, clean,
+)  # fmt: skip
+
+MODULE = Module(
+    name="gmail",
+    kind="mail",
+    title="Gmail",
+    gets="your whole mailbox, to read it and change its labels. It also sends unsubscribe emails from your address",
+    goes_to="only between this app and Gmail",
+)
 imaplib._MAXLINE = 10_000_000  # a search over a large inbox answers in one line, past the default limit of 1 MB
 BODY_LIMIT = 60_000  # bytes of each message to download: enough for headers and the opening text
+PURCHASE = '{subject:receipt subject:invoice subject:"order confirmation" subject:"your order" subject:booking subject:payment}'
 
 
-class MailError(Exception):
-    pass
-
-
-@dataclass
-class Meta:
-    uid: int
-    msgid: int
-    labels: set[str]
-    seen: bool
-    at: float = field(default=0.0, kw_only=True)  # when Gmail received it
-    thread: int = field(default=0, kw_only=True)
-
-
-@dataclass
-class Message(Meta):
-    sender: str = ""
-    name: str = ""
-    subject: str = ""
-    date: str = ""
-    text: str = ""
-    unsubscribe: str = ""
-    unsubscribe_post: str = ""
-    authenticated: bool = False
-
-
-@dataclass
-class SenderLine:
-    """The little that is needed to count mail per sender."""
-
-    uid: int
-    sender: str
-    name: str
-    seen: bool
-    can_unsubscribe: bool
-    msgid: int = 0
-    at: float = 0.0
+def search_text(query: Query) -> str:
+    """The query in the language of Gmail's search box."""
+    parts = [
+        "in:sent" if query.sent else "",
+        "in:inbox" if query.inbox else "",
+        "is:unread" if query.unread else "",
+        f'label:"{query.label}"' if query.label else "",
+        f"from:{query.sender}" if query.sender else "",
+        f"to:{query.to}" if query.to else "",
+        PURCHASE if query.purchase else "",
+        f"newer_than:{query.newer_than}d" if query.newer_than else "",
+        f"older_than:{query.older_than}d" if query.older_than else "",
+        "-in:sent" if query.sent is False else "",
+    ]
+    return " ".join(part for part in parts if part)
 
 
 def quote(value: str) -> str:
@@ -105,14 +94,6 @@ class _TextExtractor(HTMLParser):
     def handle_data(self, data):
         if not self.skipping:
             self.parts.append(data)
-
-
-# Characters that marketing mail uses to pad its preview text.
-_INVISIBLE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
-
-
-def clean(text: str) -> str:
-    return re.sub(r"\s+", " ", _INVISIBLE.sub("", text)).strip()
 
 
 def _part_text(part) -> str:
@@ -227,25 +208,58 @@ def _chunks(items: list, size: int):
 # --- connection --------------------------------------------------------------------------------
 
 
+class _Checked:
+    """The connection, with its many kinds of trouble turned into the one that the app knows."""
+
+    def __init__(self, conn: imaplib.IMAP4):
+        object.__setattr__(self, "_conn", conn)
+
+    def __setattr__(self, name, value) -> None:
+        setattr(self._conn, name, value)
+
+    def __getattr__(self, name):
+        value = getattr(self._conn, name)
+        if not callable(value):
+            return value
+
+        def call(*args):
+            try:
+                return value(*args)
+            except (imaplib.IMAP4.error, OSError) as e:
+                raise MailLost(f"The connection to Gmail broke: {e or repr(e)}") from e
+
+        return call
+
+
+def _signed_in(error: imaplib.IMAP4.error) -> MailError:
+    """What a failed sign-in means. Anything that is not clearly a passing fault counts as a refusal."""
+    passing = isinstance(error, imaplib.IMAP4.abort) or re.search(r"UNAVAILABLE|temporar", str(error), re.IGNORECASE)
+    if passing:
+        return MailLost(f"Gmail could not sign in just now: {error}")
+    return MailRefused(
+        "Gmail refused the sign-in, so the app has stopped trying. Make a new app password at "
+        "https://myaccount.google.com/apppasswords and connect Gmail again in the control panel, "
+        f"or with: email-sorter setup  (Gmail said: {str(error)[:200]})"
+    )
+
+
 class Mailbox:
     """The "All Mail" folder. Reading here never marks anything as read."""
 
-    def __init__(self, conn: imaplib.IMAP4):
-        self.conn = conn
+    def __init__(self, conn: imaplib.IMAP4, address: str = "", password: str = ""):
+        self.conn, self.address, self.password = conn, address, password
 
     @classmethod
     def connect(cls, address: str, password: str) -> Mailbox:
-        conn = imaplib.IMAP4_SSL("imap.gmail.com", timeout=60)
         try:
+            conn = imaplib.IMAP4_SSL("imap.gmail.com", timeout=60)
             conn.login(address, password)
         except imaplib.IMAP4.error as e:
-            raise MailError(
-                "Gmail refused the sign-in. Make a new app password at "
-                "https://myaccount.google.com/apppasswords and connect Gmail again in the control panel, "
-                "or with: email-sorter setup"
-            ) from e
-        box = cls(conn)
-        box._ok(conn.select(quote(box._all_mail())))
+            raise _signed_in(e) from e
+        except OSError as e:
+            raise MailLost(f"Could not reach Gmail: {e or repr(e)}") from e
+        box = cls(_Checked(conn), address, password)
+        box._ok(box.conn.select(quote(box._all_mail())))
         return box
 
     def __enter__(self) -> Mailbox:
@@ -254,7 +268,7 @@ class Mailbox:
     def __exit__(self, *exc) -> None:
         try:
             self.conn.logout()
-        except (imaplib.IMAP4.error, OSError):
+        except MailLost:
             pass
 
     @staticmethod
@@ -273,16 +287,17 @@ class Mailbox:
             'Gmail is hiding "All Mail" from apps. In Gmail settings, under Labels, tick "Show in IMAP" for All Mail.'
         )
 
-    def search(self, query: str) -> list[int]:
-        """Message uids for a Gmail search, oldest first. Spam and trash are never included."""
-        if query.isascii():
-            return self._uids(self.conn.uid("SEARCH", "X-GM-RAW", quote(query)))
-        self.conn.literal = query.encode()  # sent after the command, as the command itself has to be ASCII
+    def search(self, query: Query) -> list[int]:
+        """Message uids, oldest first. Spam and trash are never included."""
+        text = search_text(query)
+        if text.isascii():
+            return self._uids(self.conn.uid("SEARCH", "X-GM-RAW", quote(text)))
+        self.conn.literal = text.encode()  # sent after the command, as the command itself has to be ASCII
         return self._uids(self.conn.uid("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW"))
 
-    def with_label(self, name: str, query: str = "") -> list[int]:
-        """Message uids with this label, that also fit an ASCII search if there is one. Oldest first."""
-        more = ("X-GM-RAW", quote(query)) if query else ()
+    def with_label(self, name: str, query: Query | None = None) -> list[int]:
+        """Message uids with this label, that also fit the query if there is one. Oldest first."""
+        more = ("X-GM-RAW", quote(search_text(query))) if query else ()
         return self._uids(self.conn.uid("SEARCH", "X-GM-LABELS", quote(encode_label(name)), *more))
 
     def _uids(self, reply) -> list[int]:
@@ -378,3 +393,16 @@ class Mailbox:
     def _listed(names: list[str]) -> str:
         """System labels such as \\Inbox are written bare, user labels are quoted."""
         return " ".join(n if n.startswith("\\") else quote(encode_label(n)) for n in names)
+
+    def send(self, message: EmailMessage) -> None:
+        try:
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as smtp:
+                smtp.login(self.address, self.password)
+                smtp.send_message(message)
+        except smtplib.SMTPException as e:  # a refused sign-in, or a limit on sending
+            raise MailRefused(f"Gmail did not send the email: {e}") from e
+        except OSError as e:
+            raise MailLost(f"Could not reach Gmail to send: {e or repr(e)}") from e
+
+
+connect = Mailbox.connect

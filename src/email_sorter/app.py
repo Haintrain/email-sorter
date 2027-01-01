@@ -14,7 +14,6 @@ import webbrowser
 
 from . import config as cfg
 from . import panel
-from .mailbox import Mailbox
 from .state import State
 from .watch import watch
 
@@ -35,7 +34,7 @@ def ready() -> bool:
     return True
 
 
-def serve(*, connect=Mailbox.connect, ask=None, port: int | None = None) -> int:
+def serve(*, connect=None, ask=None, port: int | None = None) -> int:
     """Runs until it is stopped. Only one can run at a time."""
     woken = threading.Event()
 

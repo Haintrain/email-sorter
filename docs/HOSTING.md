@@ -34,6 +34,9 @@ All of these go under `[ai]` in the settings:
 | Ollama in a container next to this one | `backend = "ollama"`, `base_url = "http://ollama:11434"`, `model` |
 | Claude with a Claude plan | `backend = "claude-code"`, and the image built with `--target claude-code` |
 
+Also add its `backend` name to `allowed` under `[modules]`, or the app will not send it any mail. Add `"one-click"` too if it may
+unsubscribe through a sender's link.
+
 For a Claude plan, run `claude setup-token` on your PC and give the result to the server as `CLAUDE_CODE_OAUTH_TOKEN`. It
 lasts [one year](https://code.claude.com/docs/en/team#generate-a-long-lived-token). For a ChatGPT plan there is no such
 choice here: use an API key.

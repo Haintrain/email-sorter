@@ -28,8 +28,8 @@ const link = (url, ...text) => h("a", { href: url, target: "_blank", rel: "noope
 async function api(path, data) {
   const options = data && {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Email-Sorter": "1" },
-    body: JSON.stringify(data),
+    headers: { "Content-Type": data instanceof Blob ? "application/zip" : "application/json", "X-Email-Sorter": "1" },
+    body: data instanceof Blob ? data : JSON.stringify(data),
   };
   let response;
   try {
@@ -107,7 +107,7 @@ function drawRail() {
   const here = location.hash || "#/";
   const item = (url, name, { count } = {}) =>
     h("a", { href: url, "aria-current": here === url ? "page" : undefined }, h("span", { class: "name" }, name), count ? h("span", { class: "count" }, number(count)) : null);
-  const state = status.busy || (status.waiting ? "Starting…" : status.paused ? "Sorting is paused" : status.on_arrival ? "Sorting as mail arrives" : "Sorting once a day");
+  const state = status.busy || (status.ai_problem ? "Not sorting: see Settings" : status.waiting ? "Starting…" : status.paused ? "Sorting is paused" : status.on_arrival ? "Sorting as mail arrives" : "Sorting once a day");
   $rail.classList.remove("open");
   $rail.replaceChildren(
     h("div", { class: "brand" }, h("img", { src: "/icon.svg", alt: "" }), "Email Sorter",
@@ -157,6 +157,7 @@ async function mailPage() {
     h("option", { value: "" }, "All types"), status.types.map((name) => h("option", { value: name, selected: name === onlyType }, name)));
   page("New mail", "",
     status.problem ? h("div", { class: "note error" }, h("span", {}, `Last problem: ${status.problem}`)) : null,
+    status.ai_problem ? h("div", { class: "note" }, h("span", {}, status.ai_problem), h("a", { class: "button", href: "#/settings" }, "Settings")) : null,
     h("div", { class: "filter" }, h("p", { class: "soft", id: "about-new" }, "Not opened yet. Click an email to open it in Gmail."), type),
     rows);
   if (news.emails) drawMail();
@@ -231,6 +232,8 @@ const asTable = (headings, rows) => h("details", {}, h("summary", {}, "Show as a
 
 async function unsubscribePage() {
   const all = await load("senders");
+  const note = all.suggested.length + all.manual.length + all.failed.length
+    ? await permissionNote("unsubscribe", "Without this, the app can only send unsubscribe emails or give you a link.", unsubscribePage) : [];
   const act = (address, action, after) => async (e) => {
     const done = await busy(e.target, action === "unsubscribe" ? "Asking…" : "", () => api("senders", { address, action }));
     if (!done) return;
@@ -245,6 +248,7 @@ async function unsubscribePage() {
   const section = (title, senders, draw) => (senders.length ? card(title, h("div", { class: "people" }, senders.map(draw))) : null);
   const opened = (sender) => `${many(sender.received, "email")}, ${sender.opened ? `${number(sender.opened)} opened` : "none opened"}`;
   page("Unsubscribe", "Senders you never open, with no sign that you use the service. Nothing happens until you choose.",
+    ...note,
     ...[
       all.suggested.length ? null : card("No suggestions", h("p", { class: "soft" }, "New ones appear here after the daily run.")),
       section("Suggested", all.suggested, (s) => person(s, opened(s), keep(s), h("button", { class: "primary", onclick: act(s.address, "unsubscribe", result) }, "Unsubscribe"))),
@@ -257,6 +261,48 @@ async function unsubscribePage() {
             table(["Sender", "Result", "#Date"], [...all.unsubscribed, ...all.keep].map((s) => [s.name ? `${s.name} (${s.address})` : s.address, s.status === "keep" ? "Kept" : "Unsubscribed", when(s.at)]))))
         : null,
     ].filter(Boolean));
+}
+
+// what the modules may do
+
+/** A note that asks for one permission, if it is missing. It says what the module gets and where that goes. */
+async function permissionNote(kind, text, done) {
+  const { modules } = await load("modules");
+  return modules.filter((m) => m.kind === kind && m.used && !m.allowed).map((m) =>
+    h("div", { class: "note" }, h("span", {}, `${text} ${m.title} gets ${m.gets}. That goes to: ${m.goes_to}.`), permissionButton(m, done)));
+}
+
+const permissionButton = (module, done) =>
+  h("button", { type: "button", onclick: (e) => busy(e.target, "", async () => {
+    await api("modules", { name: module.name, allowed: !module.allowed });
+    toast(module.allowed ? "Taken back. What it already brought in stays." : "Allowed");
+    await refreshStatus();
+    await done();
+  }) }, module.allowed ? "Take back" : "Allow");
+
+async function modulesCard(done) {
+  const { modules, broken } = await load("modules");
+  const row = (m) => h("div", { class: "person" }, h("div", { class: "who" }, h("strong", {}, m.title), h("span", { class: "small soft" }, m.allowed ? "  Allowed" : "  Not allowed"),
+    h("div", { class: "small" }, `Gets ${m.gets}.`), h("div", { class: "small soft" }, `Goes to: ${m.goes_to}.`)), h("div", { class: "actions" }, permissionButton(m, done)));
+  const others = modules.filter((m) => !m.used);
+  return card("What each part may do", h("p", { class: "small soft" }, "Each connection is a part of its own. It gets nothing until you allow it, and you can take that back at any time."),
+    broken.map((b) => h("div", { class: "note error" }, h("span", {}, `${b.name} does not work and was left out: ${b.problem}`))),
+    h("div", { class: "people" }, modules.filter((m) => m.used).map(row)),
+    others.length ? h("details", {}, h("summary", {}, `Other AIs, not in use (${others.length})`), h("div", { class: "people" }, others.map(row))) : null);
+}
+
+function dataCard() {
+  const file = h("input", { type: "file", accept: ".zip", "aria-label": "Exported file" });
+  return card("Your data",
+    h("p", { class: "soft" }, "An export holds your settings, rules, statistics and what the app learned, in one file. Passwords and keys are not in it. Keep it private, because it names who writes to you."),
+    h("div", { class: "foot" }, h("a", { class: "button", href: "/api/export", download: "" }, "Export")),
+    h("label", { class: "field" }, h("span", {}, "Import an export"), file, h("span", { class: "small soft" }, "This replaces what is here. A copy of that is kept in the data folder first, and sorting is paused afterwards.")),
+    h("div", { class: "foot" }, h("button", { onclick: async (e) => {
+      const button = e.target;
+      if (!file.files[0]) return toast("Choose the exported file first.");
+      if (!button.dataset.sure) { button.dataset.sure = "1"; button.textContent = "Really replace everything?"; return; }
+      if (await busy(button, "Importing…", () => api("import", file.files[0]))) { toast("Imported. Sorting is paused until you press Resume."); await route(); }
+    } }, "Import")));
 }
 
 const tile = (label, value, detail) => h("div", { class: "tile" }, h("span", { class: "small soft" }, label), h("b", {}, value), h("span", { class: "small soft" }, detail));
@@ -324,6 +370,10 @@ async function statisticsPage() {
 
 async function junkPage() {
   const data = await load("junk");
+  if (!data.total && data.blocked.length) {
+    page("All-time junk mail", "", ...(await permissionNote("list", "There is a list of old mail in the app's data folder.", junkPage)));
+    return;
+  }
   if (!data.total) {
     page("All-time junk mail", "", card("No list yet", h("p", { class: "soft" }, "This page looks back at old promotions from a list in the app's data folder, and there is none. The README says what the list looks like.")));
     return;
@@ -419,16 +469,6 @@ async function activityPage() {
 
 // settings
 
-const AIS = [
-  ["claude-code", "", "Claude, on your Claude plan", "Needs the Claude Code program. No separate bill."],
-  ["codex", "", "ChatGPT, on your ChatGPT plan", "Needs the Codex program. No separate bill."],
-  ["api", "", "Claude, with an API key", "Billed by Anthropic for what you use."],
-  ["endpoint", "", "Another service, with an API key", "OpenAI, Gemini, OpenRouter or any service with an OpenAI-compatible address."],
-  ["ollama", "http://localhost:11434", "A model on this PC, with Ollama", "Free, and your mail stays on this PC. Sorts less reliably."],
-  ["endpoint", "http://localhost:1234/v1", "A model on this PC, with LM Studio or similar", "Turn on the app's local server first."],
-];
-const GUIDES = { "claude-code": "https://code.claude.com/docs/en/setup", codex: "https://developers.openai.com/codex/cli/" };
-
 function gmailForm(done) {
   const email = h("input", { type: "email", autocomplete: "off", value: status.email || "", placeholder: "you@gmail.com" });
   const password = h("input", { type: "password", autocomplete: "off", placeholder: "16 letters" });
@@ -444,48 +484,59 @@ function gmailForm(done) {
     h("h2", {}, "Gmail"),
     h("p", { class: "soft" }, "Google lets apps in with an app password, which you can take back at any time. It needs ", link("https://myaccount.google.com/security", "2-Step Verification"), ". ", link("https://myaccount.google.com/apppasswords", "Make an app password"), ", then paste it here."),
     h("label", { class: "field" }, h("span", {}, "Gmail address"), email),
-    h("label", { class: "field" }, h("span", {}, "App password"), password, h("span", { class: "small soft" }, "Kept in Windows Credential Manager, never in a file.")),
+    h("label", { class: "field" }, h("span", {}, "App password"), password, h("span", { class: "small soft" }, "Kept in Windows Credential Manager, never in a file. Connecting allows the app to read your mailbox, change its labels and send unsubscribe emails.")),
     h("div", { class: "foot" }, h("button", { class: "primary" }, status.gmail ? "Sign in again" : "Connect Gmail")));
 }
 
 async function aiForm(done) {
   const now = await load("ai");
-  const local = (url) => /\/\/(localhost|127\.|192\.168\.|10\.)/.test(url);
-  let chosen = AIS.findIndex(([backend, url]) => backend === now.backend && (backend !== "endpoint" || Boolean(url) === local(now.base_url)));
+  const ways = (backend) => now.choices.filter((c) => c.backend === backend).length;
+  // One module can be listed more than once, for servers here and elsewhere.
+  const isCurrent = (choice) => choice.backend === now.backend && (ways(choice.backend) < 2 || choice.local === now.local);
+  let chosen = now.choices.findIndex(isCurrent);
   const fields = h("div", { class: "card" });
   const draw = () => {
-    const [backend, usual, , ] = AIS[chosen], current = backend === now.backend && (backend !== "endpoint" || Boolean(usual) === local(now.base_url));
+    const choice = now.choices[chosen], { backend, url: usual } = choice, current = isCurrent(choice), uses = (what) => choice.uses.includes(what);
     const url = h("input", { value: current && now.base_url ? now.base_url : usual, placeholder: "https://api.openai.com/v1" });
     const key = h("input", { type: "password", autocomplete: "off", placeholder: current && now.has_key ? "Saved. Leave empty to keep it" : "" });
-    const model = h("input", { value: current ? now.model : "", list: "models", placeholder: ["claude-code", "api"].includes(backend) ? now.default_model : backend === "codex" ? "The usual one" : "" });
+    const model = h("input", { value: current ? now.model : "", list: "models", placeholder: choice.default_model || (choice.requires.includes("model") ? "" : "The usual one") });
     const names = h("datalist", { id: "models" });
-    const data = () => ({ backend, base_url: ["endpoint", "ollama"].includes(backend) ? url.value : "", key: key.value, model: model.value });
-    const program = backend in GUIDES;
+    const data = () => ({ backend, base_url: uses("url") ? url.value : "", key: key.value, model: model.value });
+    if (!choice.uses.length) {
+      fields.replaceChildren(h("p", { class: "soft" }, choice.about), h("div", { class: "foot" }, h("button", { class: "primary", type: "button", onclick: (e) => busy(e.target, "Saving…", async () => {
+        await api("ai", { backend });
+        toast("Saved. Nothing is sent to an AI.");
+        await refreshStatus();
+        done();
+      }) }, "Use no AI")));
+      return;
+    }
     const needed = { class: "field" };
     fields.replaceChildren(
       ...[
-        program && !now.found[backend] ? h("div", { class: "note" }, h("span", {}, "That program was not found on this PC. ", link(GUIDES[backend], "How to install it"))) : null,
-        program && now.found[backend] ? h("p", { class: "small soft" }, "Found on this PC. If the try below says it is not signed in, ", h("button", { type: "button", onclick: (e) => busy(e.target, "Opening…", () => api("signin", { backend })) }, "sign in")) : null,
-        ["endpoint", "ollama"].includes(backend) ? h("label", needed, h("span", {}, "Address"), url, usual ? null : h("span", { class: "small soft" }, "OpenAI: https://api.openai.com/v1 · Gemini: https://generativelanguage.googleapis.com/v1beta/openai · OpenRouter: https://openrouter.ai/api/v1")) : null,
-        ["endpoint", "api"].includes(backend) ? h("label", needed, h("span", {}, usual ? "API key, if it has one" : "API key"), key) : null,
+        choice.found === false ? h("div", { class: "note" }, h("span", {}, "That program was not found on this PC. ", link(choice.guide, "How to install it"))) : null,
+        choice.found ? h("p", { class: "small soft" }, "Found on this PC. If the try below says it is not signed in, ", h("button", { type: "button", onclick: (e) => busy(e.target, "Opening…", () => api("signin", { backend })) }, "sign in")) : null,
+        uses("url") ? h("label", needed, h("span", {}, "Address"), url, usual ? null : h("span", { class: "small soft" }, "OpenAI: https://api.openai.com/v1 · Gemini: https://generativelanguage.googleapis.com/v1beta/openai · OpenRouter: https://openrouter.ai/api/v1")) : null,
+        uses("key") ? h("label", needed, h("span", {}, usual ? "API key, if it has one" : "API key"), key) : null,
         h("label", needed, h("span", {}, "Model"), model, names),
-        ["endpoint", "ollama"].includes(backend) ? h("div", {}, h("button", { type: "button", onclick: (e) => busy(e.target, "Looking…", async () => {
+        uses("url") ? h("div", {}, h("button", { type: "button", onclick: (e) => busy(e.target, "Looking…", async () => {
           const { models } = await api("models", data());
           names.replaceChildren(...models.map((name) => h("option", { value: name })));
           toast(models.length ? `Found ${many(models.length, "model")}. Click the model field to choose.` : "No list there. Type the model's name.");
         }) }, "Find models")) : null,
-        h("p", { class: "small soft" }, "The sender, subject and first 500 characters of each new email go to this AI."),
+        h("p", { class: "small" }, `What you allow: from then on it gets ${choice.gets}. The try itself uses a made-up email.`),
         h("div", { class: "foot" }, h("button", { class: "primary", type: "button", onclick: (e) => busy(e.target, "Trying it on a made-up email…", async () => {
           const answer = await api("ai", data());
+          await refreshStatus();
           toast(`It works. A bill due tomorrow was sorted as ${answer.importance}, ${answer.type}.`);
           done();
-        }) }, "Try it and save")),
+        }) }, "Try it, allow it and save")),
       ].filter(Boolean));
   };
-  const options = h("div", { class: "options", role: "radiogroup", "aria-label": "AI" }, AIS.map(([backend, , name, text], i) =>
+  const options = h("div", { class: "options", role: "radiogroup", "aria-label": "AI" }, now.choices.map(({ title, about, found }, i) =>
     h("label", { class: "option" }, h("input", { type: "radio", name: "ai", checked: i === chosen, onchange: () => { chosen = i; draw(); } }),
-      h("span", {}, h("strong", {}, name), h("div", { class: "small soft" }, text)),
-      now.found[backend] ? h("span", { class: "small soft" }, "Installed") : h("span"))));
+      h("span", {}, h("strong", {}, title), h("div", { class: "small soft" }, about)),
+      found ? h("span", { class: "small soft" }, "Installed") : h("span"))));
   if (chosen < 0) chosen = 0;
   draw();
   return h("section", { class: "card" }, h("h2", {}, "AI"), options, fields);
@@ -520,8 +571,8 @@ async function optionsForm(done) {
 
 async function settingsPage() {
   const again = () => settingsPage();
-  const [chooseAI, options] = await Promise.all([aiForm(again), optionsForm(again)]);
-  page("Settings", "", options, chooseAI, gmailForm(() => { toast("Signed in to Gmail"); again(); }), h("p", { class: "small soft" }, `Email Sorter ${status.version}`));
+  const [chooseAI, options, parts] = await Promise.all([aiForm(again), optionsForm(again), modulesCard(again)]);
+  page("Settings", "", options, chooseAI, gmailForm(() => { toast("Signed in to Gmail"); again(); }), parts, dataCard(), h("p", { class: "small soft" }, `Email Sorter ${status.version}`));
 }
 
 // the first time
@@ -545,6 +596,10 @@ async function setupPage(step) {
         next("Preview")();
       }) }, "Continue"))),
     Preview: () => {
+      if (status.ai_problem) {
+        return card("Ready", h("p", { class: "soft" }, `${status.ai_problem} New mail, unsubscribe suggestions and statistics work without it.`),
+          h("div", { class: "foot" }, h("button", { class: "primary", onclick: async (e) => { await control(e.target, "resume"); location.hash = "#/"; } }, "Start")));
+      }
       const result = h("div");
       return card("See it before it starts",
         h("p", { class: "soft" }, "The preview sorts up to 15 of your newest emails and changes nothing. Starting adds labels to the last 14 days of your inbox, up to 200 emails a day. It never deletes anything."),

@@ -1,7 +1,11 @@
+import imaplib
+
 import pytest
 
-from email_sorter.mailbox import (
-    Mailbox, Meta, clean, decode_label, encode_label, group_fetch, parse_labels, parse_message, parse_meta, quote,
+from email_sorter.contract import MailLost, MailRefused, Meta, Query, clean
+from email_sorter.modules import gmail
+from email_sorter.modules.gmail import (
+    Mailbox, decode_label, encode_label, group_fetch, parse_labels, parse_message, parse_meta, quote, search_text,
 )  # fmt: skip
 
 HEAD = rb'7 (UID 42 X-GM-MSGID 1885704916203636117 X-GM-LABELS ("\\Inbox" "Type/Jobs" "Priority/2 Worth reading" Payslips) FLAGS (\Seen) BODY[]<0> {5}'
@@ -70,7 +74,7 @@ def test_commands_sent_to_gmail():
     conn = FakeConn()
     box = Mailbox(conn)
     assert box._all_mail() == "[Gmail]/Alle Nachrichten"
-    assert box.search('label:"x y"') == [3, 9]
+    assert box.search(Query(label="x y")) == [3, 9]
     box.add_labels(9, ["Type/Jobs", "Priority/3 Low"])
     box.remove_labels(9, ["\\Inbox", "Type/Jobs"])
     assert conn.calls == [
@@ -122,3 +126,41 @@ def test_mail_goes_back_to_the_inbox_as_a_system_label():
     conn = FakeConn()
     Mailbox(conn).add_labels(9, ["\\Inbox"])
     assert conn.calls == [("STORE", "9", "+X-GM-LABELS", "(\\Inbox)")]
+
+
+def test_searches_in_gmails_language():
+    assert search_text(Query(inbox=True, unread=True, newer_than=14)) == "in:inbox is:unread newer_than:14d"
+    assert search_text(Query(newer_than=30, sent=False)) == "newer_than:30d -in:sent"
+    assert search_text(Query(sent=True, to="shop.example")) == "in:sent to:shop.example"
+    assert search_text(Query(sender="shop.example", purchase=True, newer_than=365)).startswith("from:shop.example {subject:receipt ")
+
+
+@pytest.mark.parametrize(
+    "error, kind",
+    [(imaplib.IMAP4.error("[AUTHENTICATIONFAILED] Invalid credentials"), MailRefused),
+     (imaplib.IMAP4.error("[ALERT] Too many simultaneous connections"), MailRefused),
+     (imaplib.IMAP4.error("[UNAVAILABLE] Temporary System Error"), MailLost), (imaplib.IMAP4.abort("socket error"), MailLost), (OSError("no Wi-Fi"), MailLost)],
+)  # fmt: skip
+def test_a_refused_sign_in_is_told_from_a_passing_fault(monkeypatch, error, kind):
+    class Conn:
+        def __init__(self, *_, **__):
+            pass
+
+        def login(self, *_):
+            raise error
+
+    monkeypatch.setattr(gmail.imaplib, "IMAP4_SSL", Conn)
+    with pytest.raises(kind):
+        gmail.connect("me@x.example", "pw")
+
+
+def test_a_connection_that_breaks_later_is_reported_as_lost():
+    class Conn(FakeConn):
+        def noop(self):
+            raise imaplib.IMAP4.abort("gone")
+
+    box = Mailbox(gmail._Checked(Conn()))
+    with pytest.raises(MailLost):
+        box.has_new_mail()
+    box.search(Query(label="Café"))
+    assert box.conn._conn.literal == 'label:"Café"'.encode()

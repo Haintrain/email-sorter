@@ -1,4 +1,4 @@
-"""email-sorter open | app | setup | ai | edit | run | watch | tell | hide | review | archive | status"""
+"""email-sorter open | app | setup | ai | allow | edit | run | watch | tell | hide | review | archive | status | export | import"""
 
 from __future__ import annotations
 
@@ -12,11 +12,10 @@ import sys
 import time
 from logging.handlers import RotatingFileHandler
 
-from . import ai, app, classify
+from . import app, backup, classify, layer
 from . import config as cfg
 from . import state as st
-from .ai import ClassifyError
-from .mailbox import Mailbox, MailError
+from .contract import AIError, MailError, MailRefused, is_local
 from .run import archive_old, is_due, run, tidy, unhide, unsubscribe_from
 from .state import State
 from .watch import over_limit, watch
@@ -43,7 +42,7 @@ def cmd_setup(args) -> int:
         address = cfg.load().email
         print(f"Keeping your settings in {path}")
         try:
-            with Mailbox.connect(address, cfg.get_password(address)):
+            with layer.connect_mail(address, cfg.get_password(address)):
                 print("Your saved Gmail sign-in still works.")
                 return 0
         except (cfg.ConfigError, MailError):
@@ -53,24 +52,19 @@ def cmd_setup(args) -> int:
         about = input("What matters to you in your inbox? One line, or leave empty: ").strip()
     print("Make an app password at https://myaccount.google.com/apppasswords (needs 2-Step Verification).")
     password = getpass.getpass("Paste the 16-letter app password (it stays hidden): ").replace(" ", "")
-    with Mailbox.connect(address, password):
+    with layer.connect_mail(address, password):
         print("Signed in to Gmail.")
     cfg.set_password(address, password)
+    open_state().set_meta("mail_refused", "")
     if not path.exists():
-        path.write_text(f"email = {cfg.toml(address)}\nabout_me = {cfg.toml(about)}\n", encoding="utf-8")
+        path.write_text(f"email = {cfg.toml(address)}\nabout_me = {cfg.toml(about)}\n\n[modules]\nallowed = []\n", encoding="utf-8")
         print(f"Settings saved in {path}. Change them with: email-sorter edit")
-    print("Try it without changing anything:  email-sorter run --dry-run")
+    cfg.write_settings(layer.allow_mail(cfg.read_settings()))
+    print("Next, choose the AI that sorts your mail:  email-sorter ai")
+    print("Then try it without changing anything:  email-sorter run --dry-run")
     return 0
 
 
-CHOICES = (
-    ("Claude, on your Claude plan (needs the Claude Code command line)", "claude-code", ""),
-    ("ChatGPT, on your ChatGPT plan (needs the Codex command line)", "codex", ""),
-    ("An API key: OpenAI, Gemini, OpenRouter or any other service", "endpoint", ""),
-    ("An API key: Claude", "api", ""),
-    ("A model on your own PC: Ollama", "ollama", ai.OLLAMA_URL),
-    ("A model on your own PC: LM Studio or another app with a local server", "endpoint", "http://localhost:1234/v1"),
-)
 ADDRESSES = """Address of the service, up to and including its version part. For example:
   OpenAI      https://api.openai.com/v1
   Gemini      https://generativelanguage.googleapis.com/v1beta/openai
@@ -80,33 +74,33 @@ ADDRESSES = """Address of the service, up to and including its version part. For
 def try_ai(config: cfg.Config, key: str | None = None) -> None:
     """Sort one made-up email. Raises if that does not work."""
     print("Trying it with a made-up email. A local model can take a few minutes the first time...")
-    type_, importance = classify.try_ai(config.ai, config.categories, key)
+    type_, importance = classify.try_ai(config.ai, config.categories, layer.connect_ai(config.ai, key))
     print(f"It works. A bill due tomorrow was sorted as: {type_}, {importance}")
 
 
 def choose_ai() -> tuple[cfg.AIConfig, str | None]:
-    for number, (title, *_) in enumerate(CHOICES, 1):
-        print(f"  {number}. {title}")
+    choices = layer.ai_choices()
+    for number, choice in enumerate(choices, 1):
+        print(f"  {number}. {choice['title']}. {choice['about']}")
     answer = input("Which one? ").strip()
-    if answer not in [str(n) for n in range(1, len(CHOICES) + 1)]:
+    if answer not in [str(n) for n in range(1, len(choices) + 1)]:
         raise cfg.ConfigError("Nothing changed.")
-    _, backend, address = CHOICES[int(answer) - 1]
-    chosen, key = cfg.AIConfig(backend=backend), None
-    if backend == "endpoint" and not address:
-        print(ADDRESSES)
-        address = input("Address: ")
-    elif address:
-        address = input(f"Address, or Enter for {address}: ").strip() or address
-    if address:
+    choice = choices[int(answer) - 1]
+    chosen, key = cfg.AIConfig(backend=choice["backend"]), None
+    if "url" in choice["uses"]:
+        if choice["url"]:
+            address = input(f"Address, or Enter for {choice['url']}: ").strip() or choice["url"]
+        else:
+            print(ADDRESSES)
+            address = input("Address: ")
         chosen.base_url = cfg.clean_url(address)
-        if cfg.is_local(chosen.base_url):
+        if is_local(chosen.base_url):
             chosen.batch_size = 5  # small models lose track of long lists
-    if backend in ("endpoint", "api"):
-        saved = cfg.ai_key(chosen.base_url or cfg.ANTHROPIC_URL)
-        empty = "keep the saved one" if saved else "use none"
+    if "key" in choice["uses"]:
+        empty = "keep the saved one" if cfg.ai_key(layer.ai_server(chosen)) else "use none"
         key = getpass.getpass(f"Paste the API key, or Enter to {empty} (it stays hidden): ").strip() or None
-    if backend in ("endpoint", "ollama"):
-        models = ai.list_models(backend, chosen.base_url, key or cfg.ai_key(chosen.base_url))
+    if "model" in choice["requires"]:
+        models = layer.ai_models(chosen, key)
         if 0 < len(models) <= 40:
             print("Models there: " + ", ".join(models))
         chosen.model = input("Model name: ").strip()
@@ -123,15 +117,47 @@ def cmd_ai(args) -> int:
         try_ai(config)
         return 0
     cfg.check_writable()
+    if args.off:
+        cfg.write_settings(cfg.with_ai(cfg.read_settings(), cfg.AIConfig(backend=layer.OFF)))
+        print("Sorting by AI is off. Everything else keeps working. To choose an AI again: email-sorter ai")
+        return 0
     config.ai, key = choose_ai()
-    where = config.ai.base_url or {"codex": "OpenAI"}.get(config.ai.backend, "Anthropic")
-    print(f"The sender, subject and first 500 characters of each new email will go to {where}.")
     try_ai(config, key)
-    text = cfg.with_ai(cfg.read_settings(), config.ai)
+    about = layer.modules()[config.ai.backend]
+    print(f"From now on it would get {about.gets}.\nThat goes to: {config.ai.base_url or about.goes_to}.")
+    if input("Allow this? [y]es / [n]o: ").strip().lower() not in ("y", "yes"):
+        raise cfg.ConfigError("Nothing changed.")
+    text = layer.with_permission(cfg.with_ai(cfg.read_settings(), config.ai), config.ai.backend, True)
     if key:
-        cfg.set_ai_key(config.ai.base_url or cfg.ANTHROPIC_URL, key)
+        cfg.set_ai_key(layer.ai_server(config.ai), key)
     cfg.write_settings(text)
+    open_state().set_meta("ai_refused", "")
     print("Saved. The next run uses it.")
+    return 0
+
+
+def cmd_allow(args) -> int:
+    if args.name:
+        cfg.write_settings(layer.with_permission(cfg.read_settings(), args.name, not args.undo))
+    answer = layer.describe(cfg.load())
+    for row in answer["modules"]:
+        print(f"[{'x' if row['allowed'] else ' '}] {row['name']}: {row['title']}\n      gets {row['gets']}\n      goes to {row['goes_to']}")
+    for row in answer["broken"]:
+        print(f"[!] {row['name']} does not work: {row['problem']}")
+    return 0
+
+
+def cmd_export(args) -> int:
+    with open(args.file, "xb") as file:  # never over a file that is there
+        file.write(backup.export())
+    print(f"Saved in {args.file}. It holds your settings and what the app knows about your mail, so keep it private. Passwords are not in it.")
+    return 0
+
+
+def cmd_import(args) -> int:
+    with open(args.file, "rb") as file:
+        kept = backup.restore(file.read())
+    print(f"Done. What was there before is in {kept}.\nSorting is paused, in case another computer still does it: press Resume in the control panel.")
     return 0
 
 
@@ -163,15 +189,23 @@ def cmd_run(args) -> int:
     try:
         config = cfg.load()
         full = args.force or args.dry_run or is_due(state, config.run.min_hours_between_runs)
-        password = cfg.get_password(config.email)
-        with Mailbox.connect(config.email, password) as box:
+        refused = state.get_meta("mail_refused")
+        if refused and not (args.force or args.dry_run):
+            raise MailError(f"{refused}\nTo try again: email-sorter run --force")
+        with layer.open_mail(config) as box:
+            state.set_meta("mail_refused", "")
             if full:
-                run(box, state, config, password, dry_run=args.dry_run)
+                run(box, state, config, dry_run=args.dry_run)
             else:
                 tidy(box, state, config)
         state.set_meta("last_error", "")
         return 0
-    except (cfg.ConfigError, MailError, ClassifyError, OSError) as e:
+    except MailRefused as e:
+        log.error("%s", e)
+        state.set_meta("last_error", str(e))
+        state.set_meta("mail_refused", str(e))
+        return 1
+    except (cfg.ConfigError, MailError, AIError, OSError) as e:
         log.error("%s", e)
         state.set_meta("last_error", str(e))
         return 1
@@ -215,7 +249,7 @@ def cmd_hide(args) -> int:
     config = cfg.load()
     if args.undo:
         cfg.write_settings(cfg.with_hide(cfg.read_settings(), []))
-        with Mailbox.connect(config.email, cfg.get_password(config.email)) as box:
+        with layer.open_mail(config) as box:
             print(f"Nothing is hidden any more. {unhide(box, open_state())} emails are back in the inbox.")
         if config.run.archive_noise:
             print(f"archive_noise = true in the settings still hides {config.categories.noise!r}.")
@@ -256,10 +290,9 @@ def cmd_review(args) -> int:
             state.set_sender(row["address"], st.KEEP, detail="you said never")
     if chosen:
         config = cfg.load()
-        password = cfg.get_password(config.email)
-        with Mailbox.connect(config.email, password) as box:
+        with layer.open_mail(config) as box:
             for address in chosen:
-                status = unsubscribe_from(box, state, config, password, address)
+                status = unsubscribe_from(box, state, config, address)
                 print(f"{address}: {status} ({state.sender(address)['detail']})")
     manual = state.senders(st.MANUAL)
     if manual:
@@ -272,7 +305,7 @@ def cmd_review(args) -> int:
 def cmd_archive(args) -> int:
     start_logging()
     config = cfg.load()
-    with Mailbox.connect(config.email, cfg.get_password(config.email)) as box:
+    with layer.open_mail(config) as box:
         count = archive_old(box, args.days, dry_run=args.dry_run, undo=args.undo)
     done = "would be " if args.dry_run else ""
     print(f"{count} emails {done}" + ("put back in the inbox" if args.undo else "archived"))
@@ -285,12 +318,16 @@ def cmd_status(args) -> int:
     print("Last full run:", time.strftime("%a %d %b %H:%M", time.localtime(float(last))) if last else "never")
     if state.get_meta("last_error"):
         print("Last problem:", state.get_meta("last_error"))
+    if state.get_meta("ai_refused"):
+        print("The AI refused, and is asked again at the next daily run:", state.get_meta("ai_refused"))
     print("Emails sorted:", state.db.execute("SELECT count(*) FROM sorted").fetchone()[0])
     for days, label in ((1, "24 hours"), (30, "30 days")):
         emails, tokens = state.usage(days)
         average = f", about {tokens // emails:,} per email" if emails else ""
         print(f"AI use in the last {label}: {tokens:,} tokens for {emails} emails{average}")
     try:
+        if layer.ai_problem(cfg.load()):
+            print(layer.ai_problem(cfg.load()))
         if over_limit(state, cfg.load()):
             print("The daily token limit is reached: new mail waits for the daily run.")
     except cfg.ConfigError as e:
@@ -317,7 +354,18 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("setup", help="save your Gmail sign-in").set_defaults(func=cmd_setup)
     ai_parser = commands.add_parser("ai", help="choose which AI does the sorting, and try it")
     ai_parser.add_argument("--test", action="store_true", help="only try the current one")
+    ai_parser.add_argument("--off", action="store_true", help="sort nothing, and keep the rest going")
     ai_parser.set_defaults(func=cmd_ai)
+    allow_parser = commands.add_parser("allow", help="show what each module gets and where it goes, and allow one")
+    allow_parser.add_argument("name", nargs="?", help="the module, such as one-click")
+    allow_parser.add_argument("--undo", action="store_true", help="take the permission back")
+    allow_parser.set_defaults(func=cmd_allow)
+    export_parser = commands.add_parser("export", help="save the settings and memory in one file, without passwords")
+    export_parser.add_argument("file", help="a new zip file")
+    export_parser.set_defaults(func=cmd_export)
+    import_parser = commands.add_parser("import", help="replace the settings and memory with an exported file")
+    import_parser.add_argument("file", help="the exported zip file")
+    import_parser.set_defaults(func=cmd_import)
     commands.add_parser("edit", help="change the types, importance levels and settings").set_defaults(func=cmd_edit)
     run_parser = commands.add_parser("run", help="sort new mail if a run is due")
     run_parser.add_argument("--force", action="store_true", help="run even if one finished recently")
@@ -341,6 +389,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except (cfg.ConfigError, MailError, ClassifyError) as e:
+    except (cfg.ConfigError, MailError, AIError, OSError) as e:
         print(e, file=sys.stderr)
         return 1

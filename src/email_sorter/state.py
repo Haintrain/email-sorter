@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
-SCHEMA = """
+# Each entry takes the file one version further. Never change one that has been released: add another.
+# The first is as it is because files from before 0.7 have no version, but may have any part of it.
+MIGRATIONS = (
+    """
 CREATE TABLE IF NOT EXISTS sorted (
     msgid INTEGER PRIMARY KEY, sender TEXT, subject TEXT, type TEXT, importance TEXT, at REAL,
     summary TEXT DEFAULT '');
@@ -21,7 +25,11 @@ CREATE TABLE IF NOT EXISTS history (
 CREATE TABLE IF NOT EXISTS opens (
     msgid INTEGER PRIMARY KEY, uid INTEGER, sender TEXT, arrived REAL, opened REAL, timed INTEGER);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-"""
+""",
+    "CREATE TABLE requests (at REAL);",  # unsubscribe requests, for the daily limit
+)
+VERSION = len(MIGRATIONS)
+BACKUPS = "backups"  # the folder next to the file
 
 # Sender statuses. The first three are final until the user changes their mind.
 KEEP = "keep"
@@ -32,17 +40,34 @@ IN_USE = "in_use"
 FAILED = "failed"
 
 
+def copy(source: Path | str, target: Path | str) -> None:
+    """Copy a whole file into another, which may be in use."""
+    with closing(sqlite3.connect(source, timeout=30)) as old, closing(sqlite3.connect(target, timeout=30)) as new:
+        old.backup(new)
+
+
 class State:
     def __init__(self, path: Path | str):
         self.db = sqlite3.connect(path, timeout=30)  # a command may run while `watch` is writing
         self.db.row_factory = sqlite3.Row
-        self.db.executescript(SCHEMA)
-        if "summary" not in {row["name"] for row in self.db.execute("PRAGMA table_info(sorted)")}:  # from before 0.5
-            try:
-                self.db.execute("ALTER TABLE sorted ADD COLUMN summary TEXT DEFAULT ''")
-            except sqlite3.OperationalError as e:
-                if "duplicate" not in str(e):  # another part of the app was first
-                    raise
+        if self.db.execute("PRAGMA user_version").fetchone()[0] < VERSION:
+            self._migrate(path)
+
+    def _migrate(self, path: Path | str) -> None:
+        """Bring the file up to date, in one step that either happens or does not. A copy of what was there is kept."""
+        self.db.execute("BEGIN IMMEDIATE")  # another part of the app may be about to do the same
+        with self.db:
+            version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if version < VERSION and self.db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]:
+                folder = Path(path).parent / BACKUPS
+                folder.mkdir(exist_ok=True)
+                copy(path, folder / f"state-v{version}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.db")
+            for step in range(version, VERSION):
+                for statement in MIGRATIONS[step].split(";"):
+                    self.db.execute(statement)
+                if step == 0 and "summary" not in {row["name"] for row in self.db.execute("PRAGMA table_info(sorted)")}:
+                    self.db.execute("ALTER TABLE sorted ADD COLUMN summary TEXT DEFAULT ''")  # from before 0.5
+            self.db.execute(f"PRAGMA user_version = {max(version, VERSION)}")
 
     def close(self) -> None:
         self.db.close()
@@ -130,6 +155,15 @@ class State:
             "SELECT total(emails), total(input + output) FROM usage WHERE at > ?", (time.time() - days * 86400,)
         ).fetchone()
         return int(row[0]), int(row[1])
+
+    def record_request(self) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO requests VALUES (?)", (time.time(),))
+
+    def requests(self) -> tuple[int, float]:
+        """Unsubscribe requests in the last 24 hours, and when the latest one was."""
+        row = self.db.execute("SELECT count(*), max(at) FROM requests WHERE at > ?", (time.time() - 86400,)).fetchone()
+        return row[0], row[1] or 0.0
 
     def replace_history(self, lines: list) -> None:
         """Who wrote when in the last months, and what was opened. Only for the statistics."""

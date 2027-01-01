@@ -6,9 +6,8 @@ import json
 import logging
 import re
 
-from .ai import BadReply, ClassifyError, Reply, connect
 from .config import AIConfig, Categories
-from .mailbox import Message, clean
+from .contract import AIError, Ask, BadReply, Message, Reply, clean
 
 TEXT_LIMIT = 500
 SUMMARY_LIMIT = 160  # characters to keep. The AI is asked for less
@@ -136,7 +135,7 @@ def tokens(prompt: str, reply: str) -> tuple[int, int]:
 
 
 def classify(
-    messages: list[Message], config: AIConfig, categories: Categories, about_me: str, corrections: list, ask=None,
+    messages: list[Message], config: AIConfig, categories: Categories, about_me: str, corrections: list, ask: Ask,
     spent=None,
 ):  # fmt: skip
     """Yield (message, type, importance, summary), batch by batch, so finished work survives a later failure.
@@ -145,7 +144,6 @@ def classify(
     """
     if not messages:
         return
-    ask = ask or connect(config)
     schema = reply_schema(categories)
 
     def answers_to(prompt: str, emails: int) -> dict[int, tuple[str, str, str]]:
@@ -171,9 +169,9 @@ def classify(
             yield batch[index], *answer
 
 
-def try_ai(config: AIConfig, categories: Categories, key: str | None = None, ask=None) -> tuple[str, str]:
+def try_ai(config: AIConfig, categories: Categories, ask: Ask) -> tuple[str, str]:
     """Sort one made-up email. Raises if that does not work."""
-    answer = next(classify([SAMPLE], config, categories, "", [], ask or connect(config, key)), None)
+    answer = next(classify([SAMPLE], config, categories, "", [], ask), None)
     if answer is None:
-        raise ClassifyError("The AI answered, but not in the form the sorter needs. Try a larger or newer model.")
+        raise AIError("The AI answered, but not in the form the sorter needs. Try a larger or newer model.")
     return answer[1], answer[2]
