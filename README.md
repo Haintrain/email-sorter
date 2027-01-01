@@ -2,8 +2,13 @@
 
 [![Tests](https://github.com/Haintrain/email-sorter/actions/workflows/test.yml/badge.svg)](https://github.com/Haintrain/email-sorter/actions/workflows/test.yml)
 
-Sorts your Gmail once a day while your PC is on. An AI of your choice gives every new inbox email a type and an
-importance, and the app finds senders you never open so you can unsubscribe from them.
+Sorts your Gmail by type and importance with an AI of your choice, and helps you unsubscribe from senders you never open.
+It runs by itself about once a day while your Windows PC is on.
+
+- **Your categories.** Start with the built-in types and importance levels, or [write your own](#your-own-types-and-importance).
+- **Your AI.** Use a Claude or ChatGPT plan, an API key for almost any service, or a model on your own PC.
+  [See the choices](#choose-your-ai).
+- **Your decision.** It never deletes mail, and by default it asks before it unsubscribes from anything.
 
 You use it from Gmail itself, on any device, through labels:
 
