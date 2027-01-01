@@ -56,6 +56,7 @@ the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible AP
 | `app.py` | the background program: `watch.py` and the control panel together |
 | `panel.py`, `web/` | the control panel: a small web server, and its pages in plain JavaScript |
 | `stats.py` | the statistics |
+| `junk.py` | the look back at old junk mail |
 | `classify.py` | the prompt, and checking the answers |
 | `ai.py` | the ways to reach an AI |
 | `mailbox.py` | Gmail over IMAP: search, labels, parsing |
@@ -85,6 +86,7 @@ the Start menu.
   type or importance is wrong, change it right there, which teaches the AI.
 - **Unsubscribe:** the suggestions, each with *Keep* and *Unsubscribe*.
 - **Statistics:** see below.
+- **All-time junk mail:** a look back at [old promotions](#all-time-junk-mail), if you have a list of them.
 - **How mail is sorted:** types, importance levels, what to hide, and rules in your own words. Renaming one renames its Gmail label too.
 - **Activity:** what was sorted, tokens used, and any problems. *Pause* and *Sort now* are always at the bottom left.
 - **Settings:** once a day or as mail arrives, the daily token limit, the AI and the Gmail sign-in.
@@ -98,6 +100,25 @@ The address only works on the PC itself, in a browser the app has opened. Chrome
 with a window of its own.
 
 To try the panel with made-up mail: `pip install -e .`, then `python tests/demo.py`.
+
+### All-time junk mail
+
+Just for fun: the worst senders ever, emails per year, the worst day, and the longest run of days with junk. The page appears when there is
+a list in `%LOCALAPPDATA%\email-sorter`, next to the settings. The app does not make this list. It can be any CSV file with these
+columns, one line per email:
+
+```
+message_id,received,sender,sender_name
+18f2a,2021-03-05 09:30:00,hello@shop.example,Example Shop
+```
+
+`received` is local time, and `sender_name` may be empty. The page describes them as promotions you never opened that were over a year old, so
+list only those. Several files are added together, and an email in two of them counts once. The files are only read. Remove them and the page
+goes away. Nothing in them affects the statistics or the unsubscribe suggestions.
+
+One sender is one website, whatever the address: `news@mail.shop.example` and `deals@shop.example` are the same. Two websites
+count as one if the same sender name wrote at least 5 times from each, which finds most companies that were renamed. Addresses at personal
+mail providers, such as Gmail, stay separate. Companies that send from the website of a shared mailing service count as one.
 
 ## Sort mail as it arrives
 
