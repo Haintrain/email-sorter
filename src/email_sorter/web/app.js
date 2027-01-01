@@ -475,7 +475,7 @@ async function optionsForm(done) {
     });
   } },
     h("h2", {}, "Sorting"),
-    pick("pace", [["arrival", "As mail arrives", "Within a minute or two. About 1,600 tokens for an email that comes alone."], ["daily", "Once a day", "About 400 tokens per email, because many are sorted together."]], now.on_arrival ? "arrival" : "daily"),
+    pick("pace", [["arrival", "As mail arrives", "Within a minute or two. About 1,750 tokens for an email that comes alone."], ["daily", "Once a day", "About 450 tokens per email, because many are sorted together."]], now.on_arrival ? "arrival" : "daily"),
     h("label", { class: "field" }, h("span", {}, "Most tokens in 24 hours"), h("input", { name: "tokens", type: "number", min: 0, step: 1, value: now.daily_tokens }), h("span", { class: "small soft" }, "After this, new mail waits for the daily run. 0 means no limit.")),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "clear", checked: now.read_clears_urgent }), h("span", {}, `Mail I have read is no longer ${status.importance[0]}`)),
     h("h2", {}, "Unsubscribing"),
