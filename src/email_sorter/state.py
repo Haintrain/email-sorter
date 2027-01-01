@@ -70,7 +70,7 @@ class State:
     def set_by_user(self, msgid: int) -> bool:
         return self.db.execute("SELECT 1 FROM corrections WHERE msgid = ?", (msgid,)).fetchone() is not None
 
-    def corrections(self, limit: int = 30) -> list[sqlite3.Row]:
+    def corrections(self, limit: int = 1000) -> list[sqlite3.Row]:
         return self.db.execute("SELECT * FROM corrections ORDER BY at DESC LIMIT ?", (limit,)).fetchall()
 
     def sender(self, address: str) -> sqlite3.Row | None:

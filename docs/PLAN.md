@@ -11,7 +11,7 @@ emails arriving from services that are not used. It should run by itself about o
    last 20 hours, it only does step 2, so a failed run is retried the same day and a missed day is caught up.
 2. It learns from labels you changed since the last run, and clears "Act now" from mail you have read.
 3. It reads inbox mail from the last 14 days that it has not sorted, without marking it as read.
-4. Claude sorts it in batches of 25. Answers outside the fixed lists are dropped and retried next time.
+4. The chosen AI sorts it in batches of 25. Answers outside the lists in the settings are dropped and retried next time.
 5. The app adds the labels.
 6. It counts mail per sender over 180 days and suggests senders to unsubscribe from.
 
@@ -19,16 +19,19 @@ emails arriving from services that are not used. It should run by itself about o
 
 | Question | Choice | Why |
 |---|---|---|
-| Where it runs | On the PC, from Task Scheduler | Asked for, and mail stays between the PC, Gmail and Claude |
+| Where it runs | On the PC, from Task Scheduler | Asked for, and mail stays between the PC, Gmail and the chosen AI |
 | Gmail access | IMAP with an app password | Two minutes to set up. A personal Google API app in testing mode has to be signed in again every 7 days |
-| Claude access | Claude Code on the existing plan, or an API key | No extra bill by default |
+| AI access | Claude Code by default. Also Codex, the Claude API, any OpenAI-compatible server, or Ollama | No extra bill by default, and nobody is tied to one company. A model on the PC keeps email text at home |
+| Default Claude model | Sonnet, with one line of instructions instead of Claude Code's own | Sorting is a light job, and this uses less of the plan |
+| Types and importance | Two lists in the settings, where the order of importance has a meaning | Every inbox is different. First is urgent, second is where read mail goes, last is noise |
 | Where you see results | Gmail labels | Works on the phone, nothing new to open |
-| What counts as unused | At least 5 emails in 180 days and one in the last 30, at most 10% opened, you never wrote to them, no receipt or booking in a year | Simple to explain and check. Claude is not asked to guess |
+| What counts as unused | At least 5 emails in 180 days and one in the last 30, at most 10% opened, you never wrote to them, no receipt or booking in a year | Simple to explain and check. The AI is not asked to guess |
 | Unsubscribing | Suggest first, automatic as a setting | Unsubscribing cannot be undone from here |
 
 ## Safety
 
-- Email text is written by strangers. Claude gets it with no tools, and can only answer with a type and an importance.
+- Email text is written by strangers. The AI gets it with no way to run commands, read files or go online, and can only answer with a type and an importance.
+- An API key is saved for one server in Windows Credential Manager. Changing the address does not send the old key along.
 - Unsubscribe requests go out only if Gmail verified the sender, only over HTTPS, and never to addresses inside the home
   network. Redirects are not followed.
 
@@ -36,6 +39,7 @@ emails arriving from services that are not used. It should run by itself about o
 
 - [x] **1. Working app:** sorting, learning, unsubscribe, schedule, tests.
 - [ ] **2. First real run on the PC:** dry run, check the sorting against a day of real mail, adjust `about_me`.
-- [ ] **3. The backlog:** old mail is far too much to send to Claude one by one. Sort it by sender instead: archive
+- [x] **Editable types and importance, and a choice of AI.**
+- [ ] **3. The backlog:** old mail is far too much to send to an AI one by one. Sort it by sender instead: archive
   everything old from senders you unsubscribed from, after showing the counts.
 - [ ] **4. Follow-up:** notice senders that keep writing after an unsubscribe and offer to filter them.

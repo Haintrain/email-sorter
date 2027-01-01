@@ -1,19 +1,22 @@
-"""email-sorter setup | run | tell | review | status"""
+"""email-sorter setup | ai | edit | run | tell | review | archive | status"""
 
 from __future__ import annotations
 
 import argparse
 import getpass
-import json
 import logging
+import os
+import subprocess
 import sys
 import time
 from logging.handlers import RotatingFileHandler
 
+from . import ai
 from . import config as cfg
 from . import state as st
-from .classify import ClassifyError
-from .mailbox import Mailbox, MailError
+from .ai import ClassifyError
+from .classify import classify
+from .mailbox import Mailbox, MailError, Message
 from .run import archive_old, is_due, run, tidy, unsubscribe_from
 from .state import State
 
@@ -22,11 +25,6 @@ log = logging.getLogger("email_sorter")
 
 def open_state() -> State:
     return State(cfg.data_dir() / "state.db")
-
-
-def toml(value: str) -> str:
-    """A JSON string is also a valid TOML string, as long as emoji are left as they are."""
-    return json.dumps(value, ensure_ascii=False)
 
 
 def start_logging() -> None:
@@ -39,7 +37,7 @@ def start_logging() -> None:
 
 
 def cmd_setup(args) -> int:
-    path = cfg.data_dir() / "config.toml"
+    path = cfg.settings_file()
     if path.exists():
         address = cfg.load().email
         print(f"Keeping your settings in {path}")
@@ -58,9 +56,108 @@ def cmd_setup(args) -> int:
         print("Signed in to Gmail.")
     cfg.set_password(address, password)
     if not path.exists():
-        path.write_text(f"email = {toml(address)}\nabout_me = {toml(about)}\n", encoding="utf-8")
-        print(f"Settings saved in {path}. config.example.toml lists everything you can add.")
+        path.write_text(f"email = {cfg.toml(address)}\nabout_me = {cfg.toml(about)}\n", encoding="utf-8")
+        print(f"Settings saved in {path}. Change them with: email-sorter edit")
     print("Try it without changing anything:  email-sorter run --dry-run")
+    return 0
+
+
+CHOICES = (
+    ("Claude, on your Claude plan (needs the Claude Code command line)", "claude-code", ""),
+    ("ChatGPT, on your ChatGPT plan (needs the Codex command line)", "codex", ""),
+    ("An API key: OpenAI, Gemini, OpenRouter or any other service", "endpoint", ""),
+    ("An API key: Claude", "api", ""),
+    ("A model on your own PC: Ollama", "ollama", ai.OLLAMA_URL),
+    ("A model on your own PC: LM Studio or another app with a local server", "endpoint", "http://localhost:1234/v1"),
+)
+ADDRESSES = """Address of the service, up to and including its version part. For example:
+  OpenAI      https://api.openai.com/v1
+  Gemini      https://generativelanguage.googleapis.com/v1beta/openai
+  OpenRouter  https://openrouter.ai/api/v1"""
+SAMPLE = Message(
+    uid=1, msgid=1, labels=set(), seen=False, sender="billing@power.example", name="Power Company",
+    subject="Your bill is due tomorrow", text="Please pay $120 by tomorrow to avoid a late fee.",
+)  # fmt: skip
+
+
+def try_ai(config: cfg.Config, key: str | None = None) -> None:
+    """Sort one made-up email. Raises if that does not work."""
+    print("Trying it with a made-up email. A local model can take a few minutes the first time...")
+    ask = ai.connect(config.ai, key)
+    answer = next(classify([SAMPLE], config.ai, config.categories, "", [], ask), None)
+    if answer is None:
+        raise ClassifyError("The AI answered, but not in the form the sorter needs. Try a larger or newer model.")
+    print(f"It works. A bill due tomorrow was sorted as: {answer[1]}, {answer[2]}")
+
+
+def choose_ai() -> tuple[cfg.AIConfig, str | None]:
+    for number, (title, *_) in enumerate(CHOICES, 1):
+        print(f"  {number}. {title}")
+    answer = input("Which one? ").strip()
+    if answer not in [str(n) for n in range(1, len(CHOICES) + 1)]:
+        raise cfg.ConfigError("Nothing changed.")
+    _, backend, address = CHOICES[int(answer) - 1]
+    chosen, key = cfg.AIConfig(backend=backend), None
+    if backend == "endpoint" and not address:
+        print(ADDRESSES)
+        address = input("Address: ")
+    elif address:
+        address = input(f"Address, or Enter for {address}: ").strip() or address
+    if address:
+        chosen.base_url = cfg.clean_url(address)
+        if cfg.is_local(chosen.base_url):
+            chosen.batch_size = 5  # small models lose track of long lists
+    if backend in ("endpoint", "api"):
+        saved = cfg.ai_key(chosen.base_url or cfg.ANTHROPIC_URL)
+        empty = "keep the saved one" if saved else "use none"
+        key = getpass.getpass(f"Paste the API key, or Enter to {empty} (it stays hidden): ").strip() or None
+    if backend in ("endpoint", "ollama"):
+        models = ai.list_models(backend, chosen.base_url, key or cfg.ai_key(chosen.base_url))
+        if 0 < len(models) <= 40:
+            print("Models there: " + ", ".join(models))
+        chosen.model = input("Model name: ").strip()
+        if not chosen.model:
+            raise cfg.ConfigError("A model name is needed. Nothing changed.")
+    else:
+        chosen.model = input("Model name, or Enter for the usual one: ").strip()
+    return chosen, key
+
+
+def cmd_ai(args) -> int:
+    config = cfg.load()
+    if args.test:
+        try_ai(config)
+        return 0
+    config.ai, key = choose_ai()
+    where = config.ai.base_url or {"codex": "OpenAI"}.get(config.ai.backend, "Anthropic")
+    print(f"The sender, subject and first 500 characters of each new email will go to {where}.")
+    try_ai(config, key)
+    text = cfg.with_ai(cfg.read_settings(), config.ai)
+    if key:
+        cfg.set_ai_key(config.ai.base_url or cfg.ANTHROPIC_URL, key)
+    cfg.settings_file().write_text(text, encoding="utf-8")
+    print("Saved. The next run uses it.")
+    return 0
+
+
+def cmd_edit(args) -> int:
+    path, before = cfg.settings_file(), cfg.read_settings()
+    try:
+        text = cfg.with_categories(before)
+        if text != before:
+            path.write_text(text, encoding="utf-8")
+    except cfg.ConfigError as e:
+        print(f"There is a mistake to fix: {e}")
+    editor = os.environ.get("EDITOR") or ("notepad" if os.name == "nt" else "nano")
+    print(f"Opening {path}. Save and close it when you are done.")
+    subprocess.run([editor, str(path)], check=False)
+    try:
+        config = cfg.load()
+    except cfg.ConfigError as e:
+        raise cfg.ConfigError(f"{e}\nNothing is sorted until this is fixed. Run: email-sorter edit") from e
+    print("Types: " + ", ".join(config.categories.types))
+    print("Importance: " + ", ".join(config.categories.importance))
+    print("The settings are fine. New mail is sorted this way from the next run on.")
     return 0
 
 
@@ -91,7 +188,7 @@ def cmd_run(args) -> int:
 def cmd_tell(args) -> int:
     if args.text:
         cfg.add_preference(args.text)
-    print("Claude follows these from the next run on:\n" + (cfg.preferences() or "(nothing yet)"))
+    print("The AI follows these from the next run on:\n" + (cfg.preferences() or "(nothing yet)"))
     return 0
 
 
@@ -155,14 +252,18 @@ def cmd_status(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="email-sorter", description="Sorts Gmail with Claude.")
+    parser = argparse.ArgumentParser(prog="email-sorter", description="Sorts Gmail with an AI of your choice.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("setup", help="save your Gmail sign-in").set_defaults(func=cmd_setup)
+    ai_parser = commands.add_parser("ai", help="choose which AI does the sorting, and try it")
+    ai_parser.add_argument("--test", action="store_true", help="only try the current one")
+    ai_parser.set_defaults(func=cmd_ai)
+    commands.add_parser("edit", help="change the types, importance levels and settings").set_defaults(func=cmd_edit)
     run_parser = commands.add_parser("run", help="sort new mail if a run is due")
     run_parser.add_argument("--force", action="store_true", help="run even if one finished recently")
     run_parser.add_argument("--dry-run", action="store_true", help="show the sorting without changing Gmail")
     run_parser.set_defaults(func=cmd_run)
-    tell_parser = commands.add_parser("tell", help="tell Claude how to sort something, or show what you told it")
+    tell_parser = commands.add_parser("tell", help="tell the AI how to sort something, or show what you told it")
     tell_parser.add_argument("text", nargs="?", help='in quotes, such as "Mail from my landlord is 1 Act now"')
     tell_parser.set_defaults(func=cmd_tell)
     commands.add_parser("review", help="answer the unsubscribe suggestions").set_defaults(func=cmd_review)

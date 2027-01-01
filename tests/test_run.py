@@ -6,7 +6,7 @@ import pytest
 from email_sorter import run as r
 from email_sorter import state as st
 from email_sorter import unsubscribe as u
-from email_sorter.config import Config, RunConfig, UnsubscribeConfig, parse
+from email_sorter.config import Categories, Config, RunConfig, UnsubscribeConfig, parse
 from email_sorter.mailbox import INBOX, Message, SenderLine
 from email_sorter.state import State
 
@@ -21,8 +21,7 @@ class FakeBox:
 
     def search(self, query):
         if label := re.match(r'label:"(.+)"', query):
-            only_read = query.endswith("is:read")
-            return [m.uid for m in self.mails.values() if label.group(1) in m.labels and (m.seen or not only_read)]
+            return [m.uid for m in self.mails.values() if label.group(1) in m.labels]
         if query.startswith("in:sent"):
             return []
         if query.startswith("from:") and "subject:" in query:
@@ -34,6 +33,9 @@ class FakeBox:
         if query.startswith("newer_than:30d"):
             return [uid for uid in self.mails if uid not in self.old]
         return list(self.mails)
+
+    def read_with_label(self, name):
+        return [m.uid for m in self.mails.values() if name in m.labels and m.seen]
 
     def meta(self, uids):
         return [self.mails[u] for u in uids]
@@ -63,7 +65,7 @@ def mail(uid, sender="n@shop.example", **kw):
 
 
 def everything_is(type_, importance):
-    def ask(prompt, model):
+    def ask(prompt, schema):
         ids = range(prompt.count('"bulk"'))
         return json.dumps({"emails": [{"id": i, "type": type_, "importance": importance} for i in ids]})
 
@@ -113,7 +115,7 @@ def test_changed_labels_are_learned(state):
     r.tidy(box, state, config())
     (fix,) = state.corrections()
     assert (fix["type"], fix["importance"]) == ("Jobs", "1 Act now")
-    assert r.learn(box.meta([1]), state) == 0
+    assert r.learn(box.meta([1]), state, Categories()) == 0
 
 
 def test_urgent_is_cleared_once_read(state):
@@ -239,3 +241,39 @@ def test_runs_about_once_a_day(state):
 def test_example_settings_match_the_defaults():
     text = open("config.example.toml", encoding="utf-8").read()
     assert parse(text) == Config(email="you@gmail.com")
+
+
+OWN = Categories({"Work": "w", "Rest": "r"}, {"Now": "n", "Soon": "s", "Junk": "j"})
+
+
+def test_own_importance_levels_keep_their_roles(state):
+    box = FakeBox([mail(1), mail(2)])
+    settings = config(categories=OWN, run=RunConfig(archive_noise=True))
+    r.sort_mail(box, state, settings, ask=everything_is("Work", "Now"))
+    box.mails[1].seen = True
+    r.tidy(box, state, settings)
+    assert box.mails[1].labels == {INBOX, "Type/Work", "Priority/Soon"}
+    box.mails[3] = mail(3)
+    r.sort_mail(box, state, settings, ask=everything_is("Rest", "Junk"))
+    assert box.mails[3].labels == {"Type/Rest", "Priority/Junk"}
+
+
+def test_renaming_a_category_is_not_taken_for_a_correction(state):
+    box = FakeBox([mail(1)])
+    r.sort_mail(box, state, config(), ask=everything_is("Jobs", "3 Low"))
+    renamed = Categories({"Work": "w", "Rest": "r"})
+    r.tidy(box, state, config(categories=renamed))  # only renamed in the settings so far
+    box.mails[1].labels = {INBOX, "Type/Work", "Priority/3 Low"}
+    r.tidy(box, state, config(categories=renamed))
+    assert state.corrections() == [] and state.verdict(1001)["type"] == "Work"
+
+
+def test_corrections_to_dropped_categories_are_not_shown_to_the_ai(state):
+    box = FakeBox([mail(1)])
+    r.sort_mail(box, state, config(), ask=everything_is("Social", "3 Low"))
+    box.mails[1].labels = {INBOX, "Type/Jobs", "Priority/3 Low"}
+    r.tidy(box, state, config())
+    box.mails[2] = mail(2)
+    prompts = []
+    r.sort_mail(box, state, config(categories=OWN), ask=lambda p, s: prompts.append(p) or '{"emails": []}')
+    assert "Jobs" not in prompts[0]
