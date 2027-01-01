@@ -252,6 +252,9 @@ def cmd_status(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if stream:  # Windows cannot write every emoji to a file or an old console: show a ? instead of failing
+            stream.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(prog="email-sorter", description="Sorts Gmail with an AI of your choice.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("setup", help="save your Gmail sign-in").set_defaults(func=cmd_setup)
