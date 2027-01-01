@@ -46,7 +46,7 @@ def test_prompt_carries_preferences_corrections_and_escaped_mail():
 def test_own_categories_replace_the_built_in_ones():
     own = Categories({"Work": "my job", "Rest": "all else"}, {"Now": "today", "Soon": "this week", "Junk": "ads"})
     prompt = c.build_prompt([mail(1)], own, "", [])
-    assert "- Work: my job" in prompt and "never above Soon" in prompt
+    assert '- "Work": my job' in prompt and "never above Soon" in prompt
     assert "Act now" not in prompt and "Promotions" not in prompt
     item = c.reply_schema(own)["properties"]["emails"]["items"]["properties"]
     assert item["type"]["enum"] == ["Work", "Rest"] and item["importance"]["enum"] == ["Now", "Soon", "Junk"]
@@ -63,3 +63,17 @@ def test_summaries_are_one_short_line_and_optional():
     reply = {"emails": [{**entry, "summary": "Bill,\n\u200b $140 " + "x" * 500}, {**entry, "id": 1}, {**entry, "id": 2, "summary": 5}]}
     answers = c.parse_reply(json.dumps(reply), 3, Categories())
     assert answers[0][2].startswith("Bill, $140 x") and len(answers[0][2]) == 160 and answers[1][2] == answers[2][2] == ""
+
+
+@pytest.mark.parametrize("given", ["1", 1, "act now", "1 ACT NOW", " 1 Act now "])
+def test_a_shortened_name_counts_if_only_one_fits(given):
+    assert c.parse_reply(reply((0, "jobs", given)), 1, Categories()) == {0: ("Jobs", "1 Act now", "")}
+
+
+def test_a_shortened_name_that_could_be_two_does_not_count(caplog):
+    own = Categories(importance={"1 Now": "", "1 Soon": "", "2 Later": "", "": ""})
+    for given in ("1", "", "Act", None, True, ["1"]):
+        assert c.parse_reply(reply((0, "Jobs", given)), 1, own) == {}
+    answer = reply((0, "Jobs", "nonsense"))
+    assert list(c.classify([mail(1)], AIConfig(), Categories(), "", [], lambda *_: answer)) == []
+    assert "no usable answer for 1 of 1" in caplog.text
