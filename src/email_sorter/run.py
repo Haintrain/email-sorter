@@ -9,7 +9,7 @@ from collections import Counter
 from . import state as st
 from .classify import classify
 from .config import Categories, Config
-from .mailbox import INBOX, Mailbox, Meta
+from .mailbox import INBOX, Mailbox, Meta, SenderLine
 from .state import State
 from .unsubscribe import count_senders, evidence_of_use, is_unread_sender, unsubscribe
 
@@ -24,6 +24,8 @@ ARCHIVED = "Archived by Email Sorter"
 MAX_SCAN = 5000  # newest emails to count senders in
 ARCHIVE_BATCH = 500
 RECENT = 20  # how many of a sender's emails to look through for an unsubscribe header
+OPENS_DAYS = 14  # how long to wait for an email to be opened
+LONGEST_GAP = 300  # seconds between looks for the time of opening to count
 RECHECK_DAYS = 30  # look again at a sender that was in use
 
 EXAMPLES = 30  # how many of the latest corrections to show the AI
@@ -82,10 +84,13 @@ def hide(box: Mailbox, state: State, meta: Meta) -> None:
     state.record_hidden(meta.msgid)
 
 
-def unhide(box: Mailbox, state: State) -> int:
-    """Put everything that was hidden back in the inbox."""
+def unhide(box: Mailbox, state: State, still: Config | None = None) -> int:
+    """Put everything that was hidden back in the inbox, except what these settings still hide."""
     back = 0
     for msgid in state.hidden():
+        row = state.verdict(msgid) if still else None
+        if row and should_hide({f"Type/{row['type']}", f"Priority/{row['importance']}"}, still):
+            continue
         uid = box.find(msgid)
         if uid is not None:
             box.add_labels(uid, [INBOX])
@@ -228,10 +233,33 @@ def _tidy_suggestions(box: Mailbox, state: State, active: set[str]) -> None:
             box.remove_labels(message.uid, [SUGGESTED])
 
 
+def scan(box: Mailbox, state: State, days: int) -> list[SenderLine]:
+    """Who wrote lately and what was opened. The statistics are made from the same list."""
+    lines = box.sender_lines(box.search(f"newer_than:{days}d -in:sent")[-MAX_SCAN:])
+    state.replace_history(lines)
+    return lines
+
+
+def watch_opens(box: Mailbox, state: State, now: float, gap: float) -> None:
+    """Notice which emails were opened since the last look. Gmail does not say when, so this is the only way to know.
+
+    `gap` is how long ago the last look was. After a long one, an opened email counts as opened but not when.
+    """
+    unread = set(box.search(f"is:unread newer_than:{OPENS_DAYS}d -in:sent"))
+    if not state.get_meta("opens_since"):
+        state.set_meta("opens_since", str(now))
+    known = state.unopened()
+    state.record_unread(box.sender_lines(sorted(unread - state.watched())))
+    gone = box.meta(sorted(known.keys() - unread))
+    state.record_opened([m.msgid for m in gone if m.seen], now, gap <= LONGEST_GAP)
+    opened = {m.msgid for m in gone if m.seen}
+    # Deleted unopened, or too old by now. Either way there is nothing left to time.
+    state.forget_unread([known[uid]["msgid"] for uid in known.keys() - unread if known[uid]["msgid"] not in opened])
+
+
 def find_unused(box: Mailbox, state: State, config: Config, password: str) -> int:
     settings = config.unsubscribe
-    uids = box.search(f"newer_than:{settings.window_days}d -in:sent")
-    stats = count_senders(box.sender_lines(uids[-MAX_SCAN:]))
+    stats = count_senders(scan(box, state, settings.window_days))
     recent = set(box.search(f"newer_than:{settings.active_days}d -in:sent"))
     active = [s for s in stats if s.latest_uid in recent]
     _tidy_suggestions(box, state, {s.address for s in active})
@@ -264,4 +292,6 @@ def run(box: Mailbox, state: State, config: Config, password: str, *, dry_run: b
     log.info("Sorted: %s", ", ".join(f"{n} {level}" for level, n in sorted(counts.items())) or "nothing new")
     if config.unsubscribe.mode != "off":
         log.info("%d unused senders found", find_unused(box, state, config, password))
+    else:
+        scan(box, state, config.unsubscribe.window_days)
     state.set_meta("last_success", str(time.time()))

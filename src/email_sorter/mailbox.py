@@ -7,7 +7,8 @@ import email
 import email.policy
 import imaplib
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import parseaddr
 from html.parser import HTMLParser
@@ -27,6 +28,7 @@ class Meta:
     msgid: int
     labels: set[str]
     seen: bool
+    at: float = field(default=0.0, kw_only=True)  # when Gmail received it
 
 
 @dataclass
@@ -50,6 +52,8 @@ class SenderLine:
     name: str
     seen: bool
     can_unsubscribe: bool
+    msgid: int = 0
+    at: float = 0.0
 
 
 def quote(value: str) -> str:
@@ -160,6 +164,7 @@ def parse_message(meta: Meta, raw: bytes) -> Message:
         unsubscribe=_header(parsed, "List-Unsubscribe"),
         unsubscribe_post=_header(parsed, "List-Unsubscribe-Post"),
         authenticated=_is_authenticated(parsed),
+        at=meta.at,
     )
 
 
@@ -199,12 +204,14 @@ def parse_meta(head: bytes) -> Meta:
         match = re.search(rb"\b" + name + rb" (\d+)", head)
         return int(match.group(1)) if match else 0
 
+    received = imaplib.Internaldate2tuple(head)  # in local time
     flags = re.search(rb"FLAGS \(([^)]*)\)", head)
     return Meta(
         uid=number(b"UID"),
         msgid=number(b"X-GM-MSGID"),
         labels=parse_labels(head),
         seen=bool(flags and b"\\Seen" in flags.group(1)),
+        at=time.mktime(received) if received else 0.0,
     )
 
 
@@ -230,7 +237,8 @@ class Mailbox:
         except imaplib.IMAP4.error as e:
             raise MailError(
                 "Gmail refused the sign-in. Make a new app password at "
-                "https://myaccount.google.com/apppasswords and run: email-sorter setup"
+                "https://myaccount.google.com/apppasswords and connect Gmail again in the control panel, "
+                "or with: email-sorter setup"
             ) from e
         box = cls(conn)
         box._ok(conn.select(quote(box._all_mail())))
@@ -263,8 +271,18 @@ class Mailbox:
 
     def search(self, query: str) -> list[int]:
         """Message uids for a Gmail search, oldest first. Spam and trash are never included."""
-        data = self._ok(self.conn.uid("SEARCH", "X-GM-RAW", quote(query)))
-        return [int(uid) for uid in (data[0] or b"").split()]
+        if query.isascii():
+            return self._uids(self.conn.uid("SEARCH", "X-GM-RAW", quote(query)))
+        self.conn.literal = query.encode()  # sent after the command, as the command itself has to be ASCII
+        return self._uids(self.conn.uid("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW"))
+
+    def with_label(self, name: str, query: str = "") -> list[int]:
+        """Message uids with this label, that also fit an ASCII search if there is one. Oldest first."""
+        more = ("X-GM-RAW", quote(query)) if query else ()
+        return self._uids(self.conn.uid("SEARCH", "X-GM-LABELS", quote(encode_label(name)), *more))
+
+    def _uids(self, reply) -> list[int]:
+        return [int(uid) for uid in (self._ok(reply)[0] or b"").split()]
 
     def has_new_mail(self) -> bool:
         """Whether mail arrived since the last time this was asked. True the first time."""
@@ -293,15 +311,41 @@ class Mailbox:
         items = f"UID X-GM-MSGID X-GM-LABELS FLAGS BODY.PEEK[]<0.{BODY_LIMIT}>"
         return [parse_message(parse_meta(head), raw) for head, raw in self._fetch(uids, items, 25)]
 
+    def headlines(self, uids: list[int]) -> list[Message]:
+        """What a list of emails shows: who, what and when, without downloading the emails."""
+        items = "UID X-GM-MSGID X-GM-LABELS FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]"
+        return [parse_message(parse_meta(head), raw) for head, raw in self._fetch(uids, items, 200)]
+
+    def whole(self, uid: int, limit: int) -> tuple[Meta, bytes] | None:
+        """One email as it was sent, up to a number of bytes."""
+        items = f"UID X-GM-MSGID X-GM-LABELS FLAGS INTERNALDATE BODY.PEEK[]<0.{limit}>"
+        return next(((parse_meta(head), raw) for head, raw in self._fetch([uid], items, 1)), None)
+
+    def set_seen(self, uid: int, seen: bool) -> None:
+        self._ok(self.conn.uid("STORE", str(uid), "+FLAGS" if seen else "-FLAGS", "(\\Seen)"))
+
+    def label_names(self) -> set[str]:
+        """Every label the user has, in lower case, because Gmail does not tell capitals apart."""
+        lines = [re.match(rb'\([^)]*\) "[^"]*" "?(.*?)"?$', line or b"") for line in self._ok(self.conn.list())]
+        return {decode_label(m.group(1).decode("ascii", "replace").replace('\\"', '"')).lower() for m in lines if m}
+
+    def rename_label(self, old: str, new: str) -> None:
+        status, data = self.conn.rename(quote(encode_label(old)), quote(encode_label(new)))
+        if status != "OK":
+            raise MailError(f"Gmail could not rename the label {old!r} to {new!r}: {data!r}")
+
     def sender_lines(self, uids: list[int]) -> list[SenderLine]:
-        items = "UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM LIST-UNSUBSCRIBE)]"
+        items = "UID X-GM-MSGID INTERNALDATE FLAGS BODY.PEEK[HEADER.FIELDS (FROM LIST-UNSUBSCRIBE)]"
         lines = []
         for head, raw in self._fetch(uids, items, 500):
             meta = parse_meta(head)
             parsed = email.message_from_bytes(raw, policy=email.policy.default)
             name, address = parseaddr(_header(parsed, "From"))
             lines.append(
-                SenderLine(meta.uid, address.lower(), name, meta.seen, bool(_header(parsed, "List-Unsubscribe")))
+                SenderLine(
+                    meta.uid, address.lower(), name, meta.seen, bool(_header(parsed, "List-Unsubscribe")),
+                    meta.msgid, meta.at,
+                )  # fmt: skip
             )
         return lines
 

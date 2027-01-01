@@ -1,4 +1,4 @@
-"""email-sorter setup | ai | edit | run | watch | tell | hide | review | archive | status"""
+"""email-sorter open | app | setup | ai | edit | run | watch | tell | hide | review | archive | status"""
 
 from __future__ import annotations
 
@@ -12,12 +12,11 @@ import sys
 import time
 from logging.handlers import RotatingFileHandler
 
-from . import ai
+from . import ai, app, classify
 from . import config as cfg
 from . import state as st
 from .ai import ClassifyError
-from .classify import classify
-from .mailbox import Mailbox, MailError, Message
+from .mailbox import Mailbox, MailError
 from .run import archive_old, is_due, run, tidy, unhide, unsubscribe_from
 from .state import State
 from .watch import over_limit, watch
@@ -76,20 +75,13 @@ ADDRESSES = """Address of the service, up to and including its version part. For
   OpenAI      https://api.openai.com/v1
   Gemini      https://generativelanguage.googleapis.com/v1beta/openai
   OpenRouter  https://openrouter.ai/api/v1"""
-SAMPLE = Message(
-    uid=1, msgid=1, labels=set(), seen=False, sender="billing@power.example", name="Power Company",
-    subject="Your bill is due tomorrow", text="Please pay $120 by tomorrow to avoid a late fee.",
-)  # fmt: skip
 
 
 def try_ai(config: cfg.Config, key: str | None = None) -> None:
     """Sort one made-up email. Raises if that does not work."""
     print("Trying it with a made-up email. A local model can take a few minutes the first time...")
-    ask = ai.connect(config.ai, key)
-    answer = next(classify([SAMPLE], config.ai, config.categories, "", [], ask), None)
-    if answer is None:
-        raise ClassifyError("The AI answered, but not in the form the sorter needs. Try a larger or newer model.")
-    print(f"It works. A bill due tomorrow was sorted as: {answer[1]}, {answer[2]}")
+    type_, importance = classify.try_ai(config.ai, config.categories, key)
+    print(f"It works. A bill due tomorrow was sorted as: {type_}, {importance}")
 
 
 def choose_ai() -> tuple[cfg.AIConfig, str | None]:
@@ -201,6 +193,24 @@ def cmd_watch(args) -> int:
     return 0
 
 
+def cmd_app(args) -> int:
+    start_logging()
+    return app.serve()
+
+
+def cmd_open(args) -> int:
+    try:
+        app.open_panel()
+    except cfg.ConfigError as e:
+        if sys.stderr or os.name != "nt":
+            raise
+        import ctypes  # started from the Start menu, so there is no window to print in
+
+        ctypes.windll.user32.MessageBoxW(None, str(e), "Email Sorter", 0x10)
+        return 1
+    return 0
+
+
 def cmd_hide(args) -> int:
     config = cfg.load()
     if args.undo:
@@ -302,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(prog="email-sorter", description="Sorts Gmail with an AI of your choice.")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("open", help="open the control panel, and start the app if needed").set_defaults(func=cmd_open)
+    commands.add_parser("app", help="stay running: sort mail and serve the control panel").set_defaults(func=cmd_app)
     commands.add_parser("setup", help="save your Gmail sign-in").set_defaults(func=cmd_setup)
     ai_parser = commands.add_parser("ai", help="choose which AI does the sorting, and try it")
     ai_parser.add_argument("--test", action="store_true", help="only try the current one")

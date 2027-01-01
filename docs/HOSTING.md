@@ -3,10 +3,10 @@
 On a server, mail is sorted while your PC is off. The app needs no open port and no domain: it is one small background
 program that connects out to Gmail and to your AI. Any host that runs a container all the time will do. Hosts call this a
 "worker" or "background service". A host that only starts programs for web requests does not fit, except
-[on a schedule](#on-a-schedule-instead).
+[on a schedule](#on-a-schedule-instead). The control panel does not run there: it is only for the PC it is installed on.
 
-Run it in **one place only**. When you move it to a server, remove the schedule on your PC with
-`.\scripts\install.ps1 -Uninstall`, or both will pay for sorting the same mail.
+Run it in **one place only**. When you move it to a server, run **Uninstall** on your
+PC, or press *Pause* in its control panel, or both will pay for sorting the same mail.
 
 ## What to give it
 
