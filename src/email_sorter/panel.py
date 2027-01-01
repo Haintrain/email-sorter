@@ -34,7 +34,7 @@ from . import config as cfg
 from . import state as st
 from .ai import ClassifyError
 from .classify import classify, try_ai
-from .mailbox import INBOX, Mailbox, MailError
+from .mailbox import INBOX, Mailbox, MailError, Message, parse_message
 from .run import labels_to_verdict, unsorted, unsubscribe_from
 from .state import State
 from .stats import statistics
@@ -123,7 +123,7 @@ class Mail:
     def __init__(self, connect):
         self.connect, self.lock = connect, threading.RLock()
         self.box, self.login, self.used = None, None, 0.0
-        self.letters: OrderedDict[int, reader.Letter] = OrderedDict()
+        self.letters: OrderedDict[int, tuple[reader.Letter, Message]] = OrderedDict()
 
     @contextmanager
     def open(self):
@@ -164,12 +164,13 @@ class Mail:
             finally:
                 self.lock.release()
 
-    def letter(self, box: Mailbox, msgid: int) -> reader.Letter:
+    def letter(self, box: Mailbox, msgid: int) -> tuple[reader.Letter, Message]:
+        """An email's content, and its details as they were when it was downloaded."""
         if msgid not in self.letters:
             found = box.whole(_uid(box, msgid), LARGEST)
             if not found:
                 raise NotFound("This email is no longer there.")
-            self.letters[msgid] = reader.read(found[1])
+            self.letters[msgid] = reader.read(found[1]), parse_message(*found)
             if len(self.letters) > 10:
                 self.letters.popitem(last=False)
         self.letters.move_to_end(msgid)
@@ -199,6 +200,7 @@ class Panel:
     def __init__(self, wake=lambda: None, connect=Mailbox.connect, ask=None):
         self.wake, self.ask = wake, ask
         self.mail = Mail(connect)
+        self.counting = Mail(connect)  # counting takes Gmail seconds, and opening an email should not wait for it
         self.settings = threading.Lock()  # one change to the settings at a time
 
     def state(self):
@@ -299,7 +301,7 @@ class Panel:
         return box.search(f"in:inbox {words}".strip())
 
     def get_unread(self, query) -> dict:
-        with self.mail.open() as (box, config):
+        with self.counting.open() as (box, config):
             return {
                 "inbox": len(self._find(box, config, {}, unread=True)),
                 "levels": {
@@ -311,8 +313,11 @@ class Panel:
     def get_letter(self, query) -> dict:
         msgid = int(query["id"])
         with self.mail.open() as (box, config):
-            letter = self.mail.letter(box, msgid)
-            message = box.messages([_uid(box, msgid)])[0]
+            known = msgid in self.mail.letters
+            letter, message = self.mail.letter(box, msgid)
+            if known:  # its labels may have changed since
+                for now in box.meta([_uid(box, msgid)]):
+                    message.labels, message.seen = now.labels, now.seen
         _, blocked = reader.page(letter, simple=query.get("view") != "original")
         link = f"https://mail.google.com/mail/?authuser={quote(config.email)}#all/{msgid:x}"
         return {
@@ -326,7 +331,7 @@ class Panel:
         """The email itself, and the policy it has to be shown with."""
         remote = query.get("pictures") == "1"
         with self.mail.open() as (box, _):
-            letter = self.mail.letter(box, int(query["id"]))
+            letter, _ = self.mail.letter(box, int(query["id"]))
         return reader.page(letter, simple=query.get("view") != "original", remote=remote)[0], reader.policy(remote)
 
     def post_mail(self, data) -> dict:
@@ -747,6 +752,7 @@ class Server(ThreadingHTTPServer):
 
     def service_actions(self) -> None:
         self.panel.mail.drop_if_idle()
+        self.panel.counting.drop_if_idle()
 
     def handle_error(self, request, client_address) -> None:
         log.debug("A browser went away", exc_info=True)

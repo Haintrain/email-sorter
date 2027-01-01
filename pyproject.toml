@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "email-sorter"
-version = "0.4.0"
+version = "0.4.1"
 description = "Sorts Gmail by type and importance with an AI of your choice, daily or as mail arrives, and helps you unsubscribe from senders you never open."
 requires-python = ">=3.11"
 dependencies = ["keyring>=25"]
