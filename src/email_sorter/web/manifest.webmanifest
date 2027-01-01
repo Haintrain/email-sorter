@@ -1,6 +1,7 @@
 {
   "name": "Email Sorter",
   "short_name": "Email Sorter",
+  "description": "See your new mail by importance, unsubscribe from senders you never open, and choose how mail is sorted.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
