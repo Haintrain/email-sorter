@@ -3,8 +3,8 @@
 [![Tests](https://github.com/Haintrain/email-sorter/actions/workflows/test.yml/badge.svg)](https://github.com/Haintrain/email-sorter/actions/workflows/test.yml)
 
 Sorts your Gmail by type and importance with an AI of your choice, and helps you unsubscribe from senders you never open.
-It runs by itself on your Windows PC, or on a server: once a day, or as each email arrives. A control panel in your
-browser does the rest, so there are no commands to learn.
+It runs by itself as each email arrives, or once a day. On a Windows PC you use it through a control panel in your browser,
+so there are no commands to learn. It can also [run on a server](docs/HOSTING.md), without the panel, to sort mail while your PC is off.
 
 ![The control panel: new mail by importance, each with its type](docs/panel-mail.png)
 
@@ -15,7 +15,8 @@ browser does the rest, so there are no commands to learn.
 - **A quieter inbox.** [Hide the types you choose](#hide-mail-until-you-want-it) until you want to see them.
 - **New mail at a glance.** The [control panel](#the-control-panel) lists what you have not opened yet, most important
   first, with a one-line summary of each, so you often need not open it.
-- **Statistics, for fun.** How long you take to open mail, who never gets read, and when mail arrives.
+- **Statistics, for fun.** How long you take to open mail, who never gets read, and when mail arrives. With a list of old
+  promotions, also your [worst junk senders of all time](#all-time-junk-mail).
 - **Your decision.** It never deletes mail, and by default it asks before it unsubscribes from anything.
 
 Everything is also in Gmail itself, on any device, as labels:
