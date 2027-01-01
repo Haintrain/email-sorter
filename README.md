@@ -108,8 +108,8 @@ still does a full run once a day. Under *Settings* in the control panel you can 
 
 | | Tokens per email, roughly |
 |---|---|
-| Once a day, 25 emails at a time | 400 |
-| On arrival, one email at a time | 1,600 |
+| Once a day, 25 emails at a time | 450 |
+| On arrival, one email at a time | 1,750 |
 
 Measured with Claude Sonnet through Claude Code. *Activity* shows what you really use. *Settings* has the
 most to use in 24 hours (100,000 to begin with). After that, new mail waits for the daily run. A higher `every_minutes` sorts
