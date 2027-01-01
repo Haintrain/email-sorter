@@ -38,8 +38,9 @@ emails arriving from services that are not used. It should run by itself about o
 ## Stages
 
 - [x] **1. Working app:** sorting, learning, unsubscribe, schedule, tests.
-- [ ] **2. First real run on the PC:** dry run, check the sorting against a day of real mail, adjust `about_me`.
+- [x] **2. First real run on the PC:** sorting, unsubscribing and the daily schedule in use on a real inbox.
 - [x] **Editable types and importance, and a choice of AI.**
+- [x] **Clearing the inbox:** `archive` moves mail older than a chosen age out of the inbox, and can undo it.
 - [ ] **3. The backlog:** old mail is far too much to send to an AI one by one. Sort it by sender instead: archive
   everything old from senders you unsubscribed from, after showing the counts.
 - [ ] **4. Follow-up:** notice senders that keep writing after an unsubscribe and offer to filter them.
