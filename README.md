@@ -1,5 +1,7 @@
 # Email Sorter
 
+[![Tests](https://github.com/Haintrain/email-sorter/actions/workflows/test.yml/badge.svg)](https://github.com/Haintrain/email-sorter/actions/workflows/test.yml)
+
 Sorts your Gmail once a day while your PC is on. Claude gives every new inbox email a type and an importance, and the
 app finds senders you never open so you can unsubscribe from them.
 
@@ -17,6 +19,26 @@ Once you have read an `Act now` email, it moves to `Worth reading`. To keep a re
 and take `Worth reading` off.
 
 If a label is wrong, change it in Gmail. The next run learns from the change.
+
+## How it is built
+
+Python, with `keyring` as the only required dependency. Windows Task Scheduler starts it, Gmail is reached over IMAP, and
+Claude does the sorting through the Claude Code command line or the API.
+
+- **Email text is treated as hostile.** Claude reads it with no tools, and any answer outside the fixed list of types and
+  importances is dropped.
+- **Unsubscribing is guarded.** Requests go out only if Gmail verified the sender, only over HTTPS, and never to an
+  address inside the home network. Redirects are not followed.
+- **Interrupted runs are safe to repeat.** Progress is saved email by email in SQLite, and a missed day is caught up.
+- **It learns from you.** Labels you change in Gmail become examples for the next run.
+
+| Code in `src/email_sorter/` | Does |
+|---|---|
+| `run.py` | the steps of a daily run |
+| `classify.py` | the prompt, the two ways to reach Claude, checking the answers |
+| `mailbox.py` | Gmail over IMAP: search, labels, parsing |
+| `unsubscribe.py` | finding unused senders and unsubscribing |
+| `state.py`, `config.py`, `cli.py` | memory between runs, settings and password, commands |
 
 ## Set it up (Windows, about 5 minutes)
 
