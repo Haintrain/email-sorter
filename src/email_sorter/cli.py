@@ -1,4 +1,4 @@
-"""email-sorter setup | ai | edit | run | tell | review | archive | status"""
+"""email-sorter setup | ai | edit | run | watch | tell | hide | review | archive | status"""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import getpass
 import logging
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -17,8 +18,9 @@ from . import state as st
 from .ai import ClassifyError
 from .classify import classify
 from .mailbox import Mailbox, MailError, Message
-from .run import archive_old, is_due, run, tidy, unsubscribe_from
+from .run import archive_old, is_due, run, tidy, unhide, unsubscribe_from
 from .state import State
+from .watch import over_limit, watch
 
 log = logging.getLogger("email_sorter")
 
@@ -128,6 +130,7 @@ def cmd_ai(args) -> int:
     if args.test:
         try_ai(config)
         return 0
+    cfg.check_writable()
     config.ai, key = choose_ai()
     where = config.ai.base_url or {"codex": "OpenAI"}.get(config.ai.backend, "Anthropic")
     print(f"The sender, subject and first 500 characters of each new email will go to {where}.")
@@ -135,12 +138,13 @@ def cmd_ai(args) -> int:
     text = cfg.with_ai(cfg.read_settings(), config.ai)
     if key:
         cfg.set_ai_key(config.ai.base_url or cfg.ANTHROPIC_URL, key)
-    cfg.settings_file().write_text(text, encoding="utf-8")
+    cfg.write_settings(text)
     print("Saved. The next run uses it.")
     return 0
 
 
 def cmd_edit(args) -> int:
+    cfg.check_writable()
     path, before = cfg.settings_file(), cfg.read_settings()
     try:
         text = cfg.with_categories(before)
@@ -183,6 +187,38 @@ def cmd_run(args) -> int:
         log.exception("Unexpected error")
         state.set_meta("last_error", repr(e))
         return 1
+
+
+def cmd_watch(args) -> int:
+    start_logging()
+    config = cfg.load()  # a missing password or broken settings at the start need a person, not another try
+    cfg.get_password(config.email)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # how servers ask a program to stop
+    try:
+        watch(open_state())
+    except KeyboardInterrupt:
+        print("Stopped.")
+    return 0
+
+
+def cmd_hide(args) -> int:
+    config = cfg.load()
+    if args.undo:
+        cfg.write_settings(cfg.with_hide(cfg.read_settings(), []))
+        with Mailbox.connect(config.email, cfg.get_password(config.email)) as box:
+            print(f"Nothing is hidden any more. {unhide(box, open_state())} emails are back in the inbox.")
+        if config.run.archive_noise:
+            print(f"archive_noise = true in the settings still hides {config.categories.noise!r}.")
+        return 0
+    if args.names:
+        cfg.write_settings(cfg.with_hide(cfg.read_settings(), args.names))
+        config = cfg.load()
+    if not config.hidden:
+        print('Nothing is hidden. For example: email-sorter hide "4 Noise" Promotions')
+        return 0
+    print("Kept out of the inbox from the next run on: " + ", ".join(sorted(config.hidden)))
+    print(f"To see them, click the label in Gmail. Mail that is {config.categories.urgent!r} always stays in the inbox.")
+    return 0
 
 
 def cmd_tell(args) -> int:
@@ -240,6 +276,15 @@ def cmd_status(args) -> int:
     if state.get_meta("last_error"):
         print("Last problem:", state.get_meta("last_error"))
     print("Emails sorted:", state.db.execute("SELECT count(*) FROM sorted").fetchone()[0])
+    for days, label in ((1, "24 hours"), (30, "30 days")):
+        emails, tokens = state.usage(days)
+        average = f", about {tokens // emails:,} per email" if emails else ""
+        print(f"AI use in the last {label}: {tokens:,} tokens for {emails} emails{average}")
+    try:
+        if over_limit(state, cfg.load()):
+            print("The daily token limit is reached: new mail waits for the daily run.")
+    except cfg.ConfigError as e:
+        print("Problem with the settings:", e)
     for status, label in (
         (st.SUGGESTED, "Suggested to unsubscribe"),
         (st.UNSUBSCRIBED, "Unsubscribed"),
@@ -266,6 +311,11 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--force", action="store_true", help="run even if one finished recently")
     run_parser.add_argument("--dry-run", action="store_true", help="show the sorting without changing Gmail")
     run_parser.set_defaults(func=cmd_run)
+    commands.add_parser("watch", help="stay running and sort mail as it arrives").set_defaults(func=cmd_watch)
+    hide_parser = commands.add_parser("hide", help="keep some types or importance levels out of the inbox")
+    hide_parser.add_argument("names", nargs="*", help='such as "4 Noise" Promotions. Replaces the earlier choice')
+    hide_parser.add_argument("--undo", action="store_true", help="hide nothing, and put hidden mail back in the inbox")
+    hide_parser.set_defaults(func=cmd_hide)
     tell_parser = commands.add_parser("tell", help="tell the AI how to sort something, or show what you told it")
     tell_parser.add_argument("text", nargs="?", help='in quotes, such as "Mail from my landlord is 1 Act now"')
     tell_parser.set_defaults(func=cmd_tell)

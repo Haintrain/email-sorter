@@ -63,7 +63,8 @@ def endpoint(server):
 def test_endpoint_sends_the_schema_and_the_key_for_that_server(server):
     server.replies["/v1/chat/completions"] = lambda body: completion(ANSWER)
     cfg.set_ai_key(server.url, "secret")
-    assert endpoint(server)("héllo", {"type": "object"}) == ANSWER
+    reply = endpoint(server)("héllo", {"type": "object"})
+    assert reply == ANSWER and (reply.input, reply.output) == (0, 0)
     ((_, body, auth),) = server.seen
     assert auth == "Bearer secret" and body["model"] == "some-model" and body["messages"][0]["content"] == "héllo"
     assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
@@ -187,3 +188,22 @@ def test_an_ai_that_does_not_work_is_not_saved(server, keys, tmp_path, monkeypat
     assert choose(monkeypatch, tmp_path, ["3", server.url, "tiny"], "secret") == 1
     assert cfg.load().ai == AIConfig() and keys == {}
     assert choose(monkeypatch, tmp_path, [""]) == 1
+
+
+def test_tokens_are_read_from_every_kind_of_server(server, tmp_path, monkeypatch):
+    usage = {"usage": {"prompt_tokens": 70, "completion_tokens": 5}}
+    server.replies["/v1/chat/completions"] = lambda b: (200, completion(ANSWER)[1] | usage, {})
+    server.replies["/api/chat"] = lambda b: (200, {"message": {"content": ANSWER}, "prompt_eval_count": 60, "eval_count": 4}, {})
+    replies = [endpoint(server)("a", {}), ai.connect(AIConfig("ollama", "q", server.url.removesuffix("/v1")))("a", {})]
+    assert [(r.input, r.output) for r in replies] == [(70, 5), (60, 4)]
+    assert ai._claude_tokens({"input_tokens": 3, "cache_read_input_tokens": 40, "output_tokens": 2}) == (43, 2)
+    assert ai._claude_tokens(None) == (0, 0)
+
+
+@unix_only
+def test_the_gmail_password_is_not_given_to_other_programs(tmp_path, monkeypatch):
+    fake_program(tmp_path, monkeypatch, "find_claude", "print(json.dumps({'result': str(sorted(os.environ))}))")
+    monkeypatch.setenv(cfg.PASSWORD_ENV, "x")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "x")
+    names = ai.connect(AIConfig())("x", {})
+    assert cfg.PASSWORD_ENV not in names and "CLAUDE_CODE_OAUTH_TOKEN" in names

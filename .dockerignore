@@ -1,0 +1,6 @@
+# Only what the image needs, so that no settings, passwords or mail data can end up in it.
+*
+!pyproject.toml
+!src
+**/__pycache__
+**/*.egg-info

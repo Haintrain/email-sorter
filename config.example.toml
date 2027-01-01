@@ -9,8 +9,13 @@ about_me = ""
 min_hours_between_runs = 20   # the scheduled task fires often; this keeps it to about once a day
 lookback_days = 14            # how far back to look for unsorted inbox mail
 max_emails = 200              # most emails to sort in one run, newest first
-archive_noise = false         # true also moves "4 Noise" mail out of the inbox
+archive_noise = false         # true keeps the last importance level ("4 Noise") out of the inbox
+hide = []                     # keep more out of the inbox, such as ["3 Low", "Promotions"]. It stays under its label
 read_clears_urgent = true     # "1 Act now" becomes "2 Worth reading" once you have read the email
+
+[watch]                       # only for `email-sorter watch`, which sorts mail as it arrives
+every_minutes = 1             # how often to look. Higher sorts more emails per question, which uses fewer tokens
+daily_tokens = 100000         # after this many in 24 hours, new mail waits for the daily run. 0 means no limit
 
 [ai]                          # `email-sorter ai` fills this in for you
 backend = "auto"              # "claude-code" (Claude plan), "codex" (ChatGPT plan), "api" (Claude API key),

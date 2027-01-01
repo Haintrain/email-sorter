@@ -6,7 +6,7 @@ import json
 import logging
 import re
 
-from .ai import BadReply, connect
+from .ai import BadReply, Reply, connect
 from .config import AIConfig, Categories
 from .mailbox import Message
 
@@ -99,22 +99,40 @@ def parse_reply(text: str, count: int, categories: Categories) -> dict[int, tupl
     return answers
 
 
+def tokens(prompt: str, reply: str) -> tuple[int, int]:
+    """What a question cost: the AI's own count, or a rough one where it gives none."""
+    if isinstance(reply, Reply) and reply.input:
+        return reply.input, reply.output
+    return len(prompt.encode()) // 4, len(reply.encode()) // 4
+
+
 def classify(
-    messages: list[Message], config: AIConfig, categories: Categories, about_me: str, corrections: list, ask=None
-):
-    """Yield (message, type, importance), batch by batch, so finished work survives a later failure."""
+    messages: list[Message], config: AIConfig, categories: Categories, about_me: str, corrections: list, ask=None,
+    spent=None,
+):  # fmt: skip
+    """Yield (message, type, importance), batch by batch, so finished work survives a later failure.
+
+    `spent` is told the number of emails and the tokens in and out after every question.
+    """
     if not messages:
         return
     ask = ask or connect(config)
     schema = reply_schema(categories)
+
+    def answers_to(prompt: str, emails: int) -> dict[int, tuple[str, str]]:
+        reply = ask(prompt, schema)
+        if spent:
+            spent(emails, *tokens(prompt, reply))
+        return parse_reply(reply, emails, categories)
+
     for start in range(0, len(messages), config.batch_size):
         batch = messages[start : start + config.batch_size]
         prompt = build_prompt(batch, categories, about_me, corrections)
         try:
-            answers = parse_reply(ask(prompt, schema), len(batch), categories)
+            answers = answers_to(prompt, len(batch))
         except BadReply:
             try:
-                answers = parse_reply(ask(prompt, schema), len(batch), categories)
+                answers = answers_to(prompt, len(batch))
             except BadReply as e:
                 log.warning("Skipped %d emails until the next run: %s", len(batch), e)
                 continue

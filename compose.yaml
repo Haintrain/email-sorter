@@ -1,0 +1,17 @@
+# docker compose up -d --build        see docs/HOSTING.md
+services:
+  email-sorter:
+    build:
+      context: .
+      # target: claude-code           # to use a Claude plan instead of an API key
+    restart: unless-stopped
+    env_file: .env                    # EMAIL_SORTER_GMAIL_PASSWORD, and the key for your AI
+    volumes:
+      - ./config.toml:/data/config.toml:ro
+      - memory:/data
+    read_only: true
+    tmpfs: [/tmp, /home/sorter]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  memory:

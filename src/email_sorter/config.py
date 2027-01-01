@@ -16,6 +16,10 @@ import keyring.errors
 
 SERVICE = "email-sorter"
 ANTHROPIC_URL = "https://api.anthropic.com"
+# For servers and containers, which have no credential store and often no easy way to edit a file.
+SETTINGS_ENV = "EMAIL_SORTER_CONFIG"  # the whole text of config.toml
+PASSWORD_ENV = "EMAIL_SORTER_GMAIL_PASSWORD"
+KEY_ENV = "EMAIL_SORTER_API_KEY"
 BACKENDS = ("auto", "claude-code", "codex", "api", "endpoint", "ollama")
 
 # The defaults. [types] and [importance] in config.toml replace them.
@@ -60,7 +64,16 @@ class RunConfig:
     lookback_days: int = 14
     max_emails: int = 200
     archive_noise: bool = False
+    hide: list[str] = field(default_factory=list)
     read_clears_urgent: bool = True
+
+
+@dataclass
+class WatchConfig:
+    """Sorting mail as it arrives, with `email-sorter watch`."""
+
+    every_minutes: float = 1
+    daily_tokens: int = 100_000
 
 
 @dataclass
@@ -115,9 +128,15 @@ class Config:
     email: str
     about_me: str = ""
     run: RunConfig = field(default_factory=RunConfig)
+    watch: WatchConfig = field(default_factory=WatchConfig)
     ai: AIConfig = field(default_factory=AIConfig)
     categories: Categories = field(default_factory=Categories)
     unsubscribe: UnsubscribeConfig = field(default_factory=UnsubscribeConfig)
+
+    @property
+    def hidden(self) -> set[str]:
+        """The types and importance levels whose mail is kept out of the inbox."""
+        return {*self.run.hide, *([self.categories.noise] if self.run.archive_noise else [])}
 
 
 class ConfigError(Exception):
@@ -149,13 +168,14 @@ def _names(table, section: str, least: int, most: int) -> dict[str, str]:
 
 
 def is_local(url: str) -> bool:
-    """On this PC or the home network."""
+    """On this PC, the home network, or a private network between containers."""
     host = urlsplit(url).hostname or ""
     try:
         address = ipaddress.ip_address(host)
         return address.is_private or address.is_loopback
     except ValueError:
-        return host == "localhost" or host.endswith((".local", ".localhost"))
+        # A name without a dot is never a public address. Container networks use them, such as http://ollama:11434.
+        return bool(host) and ("." not in host or host.endswith((".local", ".localhost", ".internal")))
 
 
 def clean_url(url: str) -> str:
@@ -193,6 +213,26 @@ def _ai(data: dict) -> AIConfig:
     return ai
 
 
+def _watch(data: dict) -> WatchConfig:
+    watch = _section(WatchConfig, data, "watch")
+    if type(watch.every_minutes) not in (int, float) or not 0.5 <= watch.every_minutes <= 1440:
+        raise ConfigError("watch.every_minutes must be between 0.5 and 1440")
+    if type(watch.daily_tokens) is not int or watch.daily_tokens < 0:
+        raise ConfigError("watch.daily_tokens must be a whole number, or 0 for no limit")
+    return watch
+
+
+def check_hide(names, categories: Categories) -> None:
+    if not isinstance(names, list):
+        raise ConfigError('run.hide must be a list, such as ["4 Noise", "Promotions"]')
+    for name in names:
+        if name == categories.urgent:
+            raise ConfigError(f"{name!r} cannot be hidden, because it is the mail you most need to see")
+        if name not in [*categories.types, *categories.importance]:
+            choices = ", ".join([*categories.types, *list(categories.importance)[1:]])
+            raise ConfigError(f"run.hide has {name!r}, which is not one of: {choices}")
+
+
 def parse(text: str) -> Config:
     try:
         raw = tomllib.loads(text)
@@ -204,6 +244,7 @@ def parse(text: str) -> Config:
         email=raw["email"],
         about_me=raw.get("about_me", ""),
         run=_section(RunConfig, raw.get("run", {}), "run"),
+        watch=_watch(raw.get("watch", {})),
         ai=_ai(raw.get("ai", {})),
         categories=Categories(
             types=_names(raw.get("types", dict(TYPES)), "types", 2, 50),
@@ -213,6 +254,7 @@ def parse(text: str) -> Config:
     )
     if config.unsubscribe.mode not in ("review", "auto", "off"):
         raise ConfigError('unsubscribe.mode must be "review", "auto" or "off"')
+    check_hide(config.run.hide, config.categories)
     return config
 
 
@@ -234,27 +276,42 @@ def settings_file() -> Path:
     return data_dir() / "config.toml"
 
 
-def toml(value: str | int) -> str:
+def toml(value: str | int | list) -> str:
     """A JSON string is also a valid TOML string, as long as emoji are left as they are."""
     return json.dumps(value, ensure_ascii=False)
 
 
-def with_ai(text: str, ai: AIConfig) -> str:
-    """The settings with a new [ai] section. Everything else in the file, comments too, stays as it was."""
+def _with_values(text: str, name: str, values: dict, expected: Config) -> str:
+    """The settings with these values in one section. Everything else in the file, comments too, stays as it was."""
     lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if re.match(r"\s*\[\s*ai\s*\]", line)), None)
+    start = next((i for i, line in enumerate(lines) if re.match(rf"\s*\[\s*{name}\s*\]", line)), None)
     if start is None:
-        lines += ["", "[ai]"]
+        lines += ["", f"[{name}]"]
         start = len(lines) - 1
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-    section = [line for line in lines[start + 1 : end] if not re.match(r"\s*(backend|model|base_url|batch_size)\s*=", line)]
-    values = [f"{f.name} = {toml(getattr(ai, f.name))}" for f in fields(ai)]
-    new = "\n".join([*lines[: start + 1], *values, *section, *lines[end:]]) + "\n"
+    section = [line for line in lines[start + 1 : end] if not re.match(rf"\s*({'|'.join(values)})\s*=", line)]
+    written = [f"{key} = {toml(value)}" for key, value in values.items()]
+    new = "\n".join([*lines[: start + 1], *written, *section, *lines[end:]]) + "\n"
+    try:
+        safe = parse(new) == expected
+    except ConfigError:
+        safe = False
+    if not safe:
+        raise ConfigError(f"Could not change config.toml safely. Edit its [{name}] section by hand")
+    return new
+
+
+def with_ai(text: str, ai: AIConfig) -> str:
     expected = parse(text)
     expected.ai = ai
-    if parse(new) != expected:
-        raise ConfigError("Could not change config.toml safely. Edit its [ai] section by hand")
-    return new
+    return _with_values(text, "ai", {f.name: getattr(ai, f.name) for f in fields(ai)}, expected)
+
+
+def with_hide(text: str, names: list[str]) -> str:
+    expected = parse(text)
+    check_hide(names, expected.categories)
+    expected.run.hide = names
+    return _with_values(text, "run", {"hide": names}, expected)
 
 
 def with_categories(text: str) -> str:
@@ -271,10 +328,22 @@ def with_categories(text: str) -> str:
 
 
 def read_settings() -> str:
+    if os.environ.get(SETTINGS_ENV):
+        return os.environ[SETTINGS_ENV]
     path = settings_file()
     if not path.exists():
         raise ConfigError(f"No settings yet. Run: email-sorter setup  (expected {path})")
     return path.read_text(encoding="utf-8-sig")  # some Windows editors put a mark in front
+
+
+def check_writable() -> None:
+    if os.environ.get(SETTINGS_ENV):
+        raise ConfigError(f"The settings come from {SETTINGS_ENV}. Change them there.")
+
+
+def write_settings(text: str) -> None:
+    check_writable()
+    settings_file().write_text(text, encoding="utf-8")
 
 
 def load() -> Config:
@@ -284,9 +353,15 @@ def load() -> Config:
 
 
 def get_password(email: str) -> str:
-    password = keyring.get_password(SERVICE, email)
+    password = os.environ.get(PASSWORD_ENV, "").replace(" ", "")
+    if password:
+        return password
+    try:
+        password = keyring.get_password(SERVICE, email)
+    except keyring.errors.KeyringError:  # a server or container usually has nowhere to keep one
+        password = None
     if not password:
-        raise ConfigError("No Gmail app password saved. Run: email-sorter setup")
+        raise ConfigError(f"No Gmail app password saved. Run: email-sorter setup  (on a server, set {PASSWORD_ENV})")
     return password
 
 
@@ -303,7 +378,7 @@ def _key_name(url: str) -> str:
 def ai_key(url: str) -> str | None:
     """The saved key for this server. Local servers usually have none."""
     try:
-        return os.environ.get("EMAIL_SORTER_API_KEY") or keyring.get_password(SERVICE, _key_name(url))
+        return os.environ.get(KEY_ENV) or keyring.get_password(SERVICE, _key_name(url))
     except keyring.errors.KeyringError:
         return None
 

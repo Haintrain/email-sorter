@@ -77,3 +77,39 @@ def test_emoji_do_not_stop_an_output_that_cannot_show_them(tmp_path):
     env = {**os.environ, "EMAIL_SORTER_HOME": str(tmp_path), "PYTHONIOENCODING": "cp1252", "PYTHONPATH": "src"}
     done = subprocess.run([sys.executable, "-m", "email_sorter", "tell", "Hi 👋"], env=env, capture_output=True)
     assert done.returncode == 0 and b"Hi ?" in done.stdout
+
+
+def test_a_server_can_give_everything_in_its_environment(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("EMAIL_SORTER_HOME", str(tmp_path))
+    monkeypatch.setenv(cfg.SETTINGS_ENV, 'email = "me@x.example"\n[ai]\nbackend = "ollama"\nmodel = "m"\nbase_url = "http://ollama:11434"')
+    monkeypatch.setenv(cfg.PASSWORD_ENV, "abcd efgh")
+    assert cfg.load().ai.base_url == "http://ollama:11434" and cfg.get_password("me@x.example") == "abcdefgh"
+    assert cli.main(["hide", "4 Noise"]) == 1 and cfg.SETTINGS_ENV in capsys.readouterr().err
+    assert not (tmp_path / "config.toml").exists()
+
+
+def test_a_machine_without_a_credential_store_says_what_to_set(monkeypatch):
+    def none(*_):
+        raise cfg.keyring.errors.NoKeyringError
+
+    monkeypatch.delenv(cfg.PASSWORD_ENV, raising=False)
+    monkeypatch.setattr(cfg.keyring, "get_password", none)
+    with pytest.raises(cfg.ConfigError, match=cfg.PASSWORD_ENV):
+        cfg.get_password("me@x.example")
+
+
+def test_hide_changes_only_its_line(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("EMAIL_SORTER_HOME", str(tmp_path))
+    path = tmp_path / "config.toml"
+    path.write_text(open("config.example.toml", encoding="utf-8").read(), encoding="utf-8")
+    assert cli.main(["hide", "3 Low", "Promotions"]) == 0
+    assert cfg.load().hidden == {"3 Low", "Promotions"} and "# how far back to look" in path.read_text(encoding="utf-8")
+    assert cli.main(["hide", "1 Act now"]) == 1 and cli.main(["hide", "Nope"]) == 1
+    assert cfg.load().hidden == {"3 Low", "Promotions"}
+    assert cfg.parse('email = "a"\n[run]\narchive_noise = true').hidden == {"4 Noise"}
+
+
+@pytest.mark.parametrize("line", ["every_minutes = 0", "every_minutes = true", "daily_tokens = -1", 'daily_tokens = "x"', "other = 1"])
+def test_watch_settings_that_cannot_work_are_refused(line):
+    with pytest.raises(cfg.ConfigError):
+        cfg.parse(f'email = "a"\n[watch]\n{line}')

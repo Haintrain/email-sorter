@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS corrections (
     msgid INTEGER PRIMARY KEY, sender TEXT, subject TEXT, type TEXT, importance TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS senders (
     address TEXT PRIMARY KEY, name TEXT, status TEXT, detail TEXT, received INTEGER, opened INTEGER, at REAL);
+CREATE TABLE IF NOT EXISTS hidden (msgid INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS usage (at REAL, emails INTEGER, input INTEGER, output INTEGER);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -27,7 +29,7 @@ FAILED = "failed"
 
 class State:
     def __init__(self, path: Path | str):
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, timeout=30)  # a command may run while `watch` is writing
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
 
@@ -72,6 +74,31 @@ class State:
 
     def corrections(self, limit: int = 1000) -> list[sqlite3.Row]:
         return self.db.execute("SELECT * FROM corrections ORDER BY at DESC LIMIT ?", (limit,)).fetchall()
+
+    def is_hidden(self, msgid: int) -> bool:
+        return self.db.execute("SELECT 1 FROM hidden WHERE msgid = ?", (msgid,)).fetchone() is not None
+
+    def record_hidden(self, msgid: int) -> None:
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO hidden VALUES (?)", (msgid,))
+
+    def hidden(self) -> list[int]:
+        return [row["msgid"] for row in self.db.execute("SELECT msgid FROM hidden")]
+
+    def forget_hidden(self, msgid: int) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM hidden WHERE msgid = ?", (msgid,))
+
+    def record_usage(self, emails: int, input_: int, output: int) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO usage VALUES (?, ?, ?, ?)", (time.time(), emails, input_, output))
+
+    def usage(self, days: float) -> tuple[int, int]:
+        """Emails sent to the AI and tokens used in the last days."""
+        row = self.db.execute(
+            "SELECT total(emails), total(input + output) FROM usage WHERE at > ?", (time.time() - days * 86400,)
+        ).fetchone()
+        return int(row[0]), int(row[1])
 
     def sender(self, address: str) -> sqlite3.Row | None:
         return self.db.execute("SELECT * FROM senders WHERE address = ?", (address,)).fetchone()

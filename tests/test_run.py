@@ -28,11 +28,16 @@ class FakeBox:
             return [1] if query.split()[0].removeprefix("from:") in self.used else []
         if query.startswith("from:"):
             return [m.uid for m in self.mails.values() if m.sender == query.removeprefix("from:")]
+        if query.startswith("in:inbox newer_than:"):
+            return [uid for uid, m in self.mails.items() if INBOX in m.labels]
         if query.startswith("in:inbox older_than:"):
             return [uid for uid, m in self.mails.items() if uid in self.old and INBOX in m.labels]
         if query.startswith("newer_than:30d"):
             return [uid for uid in self.mails if uid not in self.old]
         return list(self.mails)
+
+    def find(self, msgid):
+        return next((uid for uid, m in self.mails.items() if m.msgid == msgid), None)
 
     def read_with_label(self, name):
         return [m.uid for m in self.mails.values() if name in m.labels and m.seen]
@@ -277,3 +282,47 @@ def test_corrections_to_dropped_categories_are_not_shown_to_the_ai(state):
     prompts = []
     r.sort_mail(box, state, config(categories=OWN), ask=lambda p, s: prompts.append(p) or '{"emails": []}')
     assert "Jobs" not in prompts[0]
+
+
+def test_hidden_labels_leave_the_inbox_once_and_come_back(state):
+    box = FakeBox([mail(1), mail(2)])
+    r.sort_mail(box, state, config(), ask=everything_is("Promotions", "3 Low"))  # sorted before anything was hidden
+    settings = config(run=RunConfig(hide=["Promotions"]))
+    r.tidy(box, state, settings)
+    assert all(INBOX not in m.labels and "Type/Promotions" in m.labels for m in box.mails.values())
+    box.mails[1].labels.add(INBOX)
+    r.tidy(box, state, settings)
+    assert INBOX in box.mails[1].labels  # the user moved it back, so it stays
+    del box.mails[1]
+    assert r.unhide(box, state) == 1 and INBOX in box.mails[2].labels and state.hidden() == []
+
+
+def test_urgent_mail_of_a_hidden_type_stays_in_the_inbox(state):
+    box = FakeBox([mail(1)])
+    r.sort_mail(box, state, config(run=RunConfig(hide=["Money"])), ask=everything_is("Money", "1 Act now"))
+    assert INBOX in box.mails[1].labels
+
+
+def test_mail_labelled_elsewhere_is_remembered_and_costs_nothing(state):
+    """A new computer starts with an empty memory, but the labels are already in Gmail."""
+    box = FakeBox([mail(1)])
+    box.mails[1].labels |= {"Type/Jobs", "Priority/3 Low"}
+
+    def no_ai(*_):
+        raise AssertionError("already labelled")
+
+    r.sort_mail(box, state, config(), dry_run=True, ask=no_ai)
+    assert not state.is_sorted(1001)
+    r.sort_mail(box, state, config(), ask=no_ai)
+    assert state.verdict(1001)["type"] == "Jobs" and box.mails[1].labels == {INBOX, "Type/Jobs", "Priority/3 Low"}
+
+
+def test_few_emails_bring_few_corrections_and_the_same_sender_first(state):
+    for i in range(20):
+        sender = "n@shop.example" if i == 0 else f"s{i}@other.example"
+        state.record_sorted(i, sender, f"subject {i}", "Jobs", "3 Low")
+        state.record_correction(i, "Money", "3 Low")
+    prompts = []
+    r.sort_mail(FakeBox([mail(1)]), state, config(), ask=lambda p, s: prompts.append(p) or '{"emails": []}')
+    assert prompts[0].count("other.example") == 7 and '"from": "n@shop.example"' in prompts[0]
+    assert state.usage(1)[0] == 1 and state.usage(1)[1] > 100  # no count from this AI, so an estimate
