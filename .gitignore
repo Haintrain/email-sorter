@@ -9,3 +9,4 @@ config.toml
 preferences.txt
 .env
 .env.*
+panel.key

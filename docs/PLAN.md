@@ -8,7 +8,7 @@ mail arrives, on the PC or on a server.
 
 ## How a run works
 
-1. Windows Task Scheduler starts the app after sign-in and every 4 hours. If a full run finished in the
+1. Something starts it, such as a schedule. If a full run finished in the
    last 20 hours, it only does step 2, so a failed run is retried the same day and a missed day is caught up.
 2. It learns from labels you changed since the last run, and clears "Act now" from mail you have read.
 3. It reads inbox mail from the last 14 days that it has not sorted, without marking it as read.
@@ -16,7 +16,7 @@ mail arrives, on the PC or on a server.
 5. The app adds the labels.
 6. It counts mail per sender over 180 days and suggests senders to unsubscribe from.
 
-With `watch`, the app stays connected instead. Every minute it asks Gmail for news, which uses no AI. New mail is sorted at
+That is the schedule for the `run` command. With `app`, which Install.cmd sets up, or `watch` on a server, the app stays connected instead. Every minute it asks Gmail for news, which uses no AI. New mail is sorted at
 once, steps 2 and 6 still happen, and the full run is done when it is due.
 
 ## Decisions
@@ -31,13 +31,20 @@ once, steps 2 and 6 still happen, and the full run is done when it is due.
 | AI access | Claude Code by default. Also Codex, the Claude API, any OpenAI-compatible server, or Ollama | No extra bill by default, and nobody is tied to one company. A model on the PC keeps email text at home |
 | Default Claude model | Sonnet, with one line of instructions instead of Claude Code's own | Sorting is a light job, and this uses less of the plan |
 | Types and importance | Two lists in the settings, where the order of importance has a meaning | Every inbox is different. First is urgent, second is where read mail goes, last is noise |
-| Where you see results | Gmail labels | Works on the phone, nothing new to open |
+| Where you see results | Gmail labels, and a control panel | Labels work on the phone. The panel is for reading in peace, and for all the settings |
+| Form of the control panel | Pages in the browser, served by the app itself, no framework | One thing to install, and the same pages can later sit in a window of their own, on a server or on a phone |
+| Background program | One, always on, for both paces | The panel is there when it is opened, and pausing or changing the pace does not touch Windows |
+| Replying and deleting | Left to Gmail | Gmail is good at it, and the app's promise never to delete stays simple |
 | What counts as unused | At least 5 emails in 180 days and one in the last 30, at most 10% opened, you never wrote to them, no receipt or booking in a year | Simple to explain and check. The AI is not asked to guess |
 | Unsubscribing | Suggest first, automatic as a setting | Unsubscribing cannot be undone from here |
 
 ## Safety
 
 - Email text is written by strangers. The AI gets it with no way to run commands, read files or go online, and can only answer with a type and an importance.
+- The control panel shows that text on a page that can change settings. So emails are rebuilt from allowed tags, shown in a sandboxed
+  frame without scripts, and blocked from the internet by a content policy, so that one mistake in any of them is not enough.
+- The panel listens on 127.0.0.1. A browser gets in with a signed ticket that lasts a minute. Requests from other websites, and names pointed at
+  this PC, are refused.
 - An API key is saved for one server in Windows Credential Manager. Changing the address does not send the old key along.
 - Unsubscribe requests go out only if Gmail verified the sender, only over HTTPS, and never to addresses inside the home
   network. Redirects are not followed.
@@ -49,6 +56,17 @@ once, steps 2 and 6 still happen, and the full run is done when it is due.
 - [x] **Editable types and importance, and a choice of AI.**
 - [x] **Clearing the inbox:** `archive` moves mail older than a chosen age out of the inbox, and can undo it.
 - [x] **Sorting on arrival, hiding chosen labels, and hosting in a container.**
+- [x] **Control panel and statistics.**
 - [ ] **3. The backlog:** old mail is far too much to send to an AI one by one. Sort it by sender instead: archive
   everything old from senders you unsubscribed from, after showing the counts.
 - [ ] **4. Follow-up:** notice senders that keep writing after an unsubscribe and offer to filter them.
+
+## Possible later
+
+- **Other mail providers.** Only `mailbox.py` and the unsubscribe email know Gmail. Another provider needs the same
+  methods as `Mailbox`: search, labels (or folders), stable message ids, and read and unread. The searches are written in Gmail's language, so that is where
+  most of the work is.
+- **A phone.** The pages fit a small screen already. They would need to be served from a place the phone can reach, with a real sign-in
+  and HTTPS instead of the ticket.
+- **Automations.** The pages talk to the app through `/api`, which could also serve other programs, with a key of their own.
+- **A window of its own** with a tray icon, around the same pages.

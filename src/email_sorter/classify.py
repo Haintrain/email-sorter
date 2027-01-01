@@ -6,11 +6,15 @@ import json
 import logging
 import re
 
-from .ai import BadReply, Reply, connect
+from .ai import BadReply, ClassifyError, Reply, connect
 from .config import AIConfig, Categories
 from .mailbox import Message
 
 TEXT_LIMIT = 500
+SAMPLE = Message(
+    uid=1, msgid=1, labels=set(), seen=False, sender="billing@power.example", name="Power Company",
+    subject="Your bill is due tomorrow", text="Please pay $120 by tomorrow to avoid a late fee.",
+)  # fmt: skip
 
 log = logging.getLogger("email_sorter")
 
@@ -138,3 +142,11 @@ def classify(
                 continue
         for index, (type_, importance) in sorted(answers.items()):
             yield batch[index], type_, importance
+
+
+def try_ai(config: AIConfig, categories: Categories, key: str | None = None, ask=None) -> tuple[str, str]:
+    """Sort one made-up email. Raises if that does not work."""
+    answer = next(classify([SAMPLE], config, categories, "", [], ask or connect(config, key)), None)
+    if answer is None:
+        raise ClassifyError("The AI answered, but not in the form the sorter needs. Try a larger or newer model.")
+    return answer[1], answer[2]

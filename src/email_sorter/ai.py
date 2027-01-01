@@ -60,7 +60,7 @@ def connect(config: AIConfig, key: str | None = None) -> Ask:
         return Endpoint(config.base_url, config.model, key or ai_key(config.base_url))
     key = key or os.environ.get("ANTHROPIC_API_KEY") or ai_key(ANTHROPIC_URL)
     if not key:
-        raise ClassifyError("No AI is set up yet. Choose one with: email-sorter ai")
+        raise ClassifyError("No AI is set up yet. Choose one in the control panel, or with: email-sorter ai")
     return lambda prompt, schema: ask_claude_api(prompt, schema, config.model or CLAUDE_MODEL, key)
 
 

@@ -70,8 +70,9 @@ class RunConfig:
 
 @dataclass
 class WatchConfig:
-    """Sorting mail as it arrives, with `email-sorter watch`."""
+    """For the app that stays running, with or without the control panel."""
 
+    on_arrival: bool = True  # False sorts once a day, which uses fewer tokens
     every_minutes: float = 1
     daily_tokens: int = 100_000
 
@@ -190,7 +191,7 @@ def clean_url(url: str) -> str:
     if not valid:
         raise ConfigError("ai.base_url must be a web address, such as https://api.openai.com/v1")
     if "@" in parts.netloc:
-        raise ConfigError("Do not put a key or password in ai.base_url. Save a key with: email-sorter ai")
+        raise ConfigError("Do not put a key or password in ai.base_url. Save a key in the control panel, or with: email-sorter ai")
     if parts.scheme == "http" and not is_local(url):
         raise ConfigError("ai.base_url must start with https://, or your emails could be read on the way")
     return url
@@ -205,9 +206,9 @@ def _ai(data: dict) -> AIConfig:
             raise ConfigError('ai.base_url only works with backend = "endpoint" or "ollama"')
         ai.base_url = clean_url(ai.base_url)
     elif ai.backend == "endpoint":
-        raise ConfigError('ai.backend = "endpoint" needs a base_url. The easy way is: email-sorter ai')
+        raise ConfigError('ai.backend = "endpoint" needs a base_url. Choose the AI in the control panel, or with: email-sorter ai')
     if ai.backend in ("endpoint", "ollama") and not ai.model:
-        raise ConfigError(f'ai.backend = "{ai.backend}" needs a model. The easy way is: email-sorter ai')
+        raise ConfigError(f'ai.backend = "{ai.backend}" needs a model. Choose the AI in the control panel, or with: email-sorter ai')
     if type(ai.batch_size) is not int or ai.batch_size < 1:
         raise ConfigError("ai.batch_size must be 1 or more")
     return ai
@@ -215,6 +216,8 @@ def _ai(data: dict) -> AIConfig:
 
 def _watch(data: dict) -> WatchConfig:
     watch = _section(WatchConfig, data, "watch")
+    if type(watch.on_arrival) is not bool:
+        raise ConfigError("watch.on_arrival must be true or false")
     if type(watch.every_minutes) not in (int, float) or not 0.5 <= watch.every_minutes <= 1440:
         raise ConfigError("watch.every_minutes must be between 0.5 and 1440")
     if type(watch.daily_tokens) is not int or watch.daily_tokens < 0:
@@ -272,6 +275,12 @@ def add_preference(text: str) -> None:
         file.write(" ".join(text.split()) + "\n")
 
 
+def set_preferences(text: str) -> None:
+    """Replace everything the user told the AI, one rule per line."""
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    _preferences_file().write_text("".join(f"{line}\n" for line in lines if line), encoding="utf-8")
+
+
 def settings_file() -> Path:
     return data_dir() / "config.toml"
 
@@ -281,17 +290,8 @@ def toml(value: str | int | list) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _with_values(text: str, name: str, values: dict, expected: Config) -> str:
-    """The settings with these values in one section. Everything else in the file, comments too, stays as it was."""
-    lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if re.match(rf"\s*\[\s*{name}\s*\]", line)), None)
-    if start is None:
-        lines += ["", f"[{name}]"]
-        start = len(lines) - 1
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-    section = [line for line in lines[start + 1 : end] if not re.match(rf"\s*({'|'.join(values)})\s*=", line)]
-    written = [f"{key} = {toml(value)}" for key, value in values.items()]
-    new = "\n".join([*lines[: start + 1], *written, *section, *lines[end:]]) + "\n"
+def _checked(lines: list[str], expected: Config, name: str) -> str:
+    new = "\n".join(lines) + "\n"
     try:
         safe = parse(new) == expected
     except ConfigError:
@@ -299,6 +299,64 @@ def _with_values(text: str, name: str, values: dict, expected: Config) -> str:
     if not safe:
         raise ConfigError(f"Could not change config.toml safely. Edit its [{name}] section by hand")
     return new
+
+
+def _find_section(text: str, name: str) -> tuple[list[str], int, int]:
+    """The lines of the file, and where this section's header and end are. An absent section is added."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if re.match(rf"\s*\[\s*{name}\s*\]", line)), None)
+    if start is None:
+        lines += ["", f"[{name}]"]
+        start = len(lines) - 1
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    return lines, start, end
+
+
+def _with_values(text: str, name: str, values: dict, expected: Config) -> str:
+    """The settings with these values in one section. Everything else in the file, comments too, stays as it was."""
+    lines, start, end = _find_section(text, name)
+    section = [line for line in lines[start + 1 : end] if not re.match(rf"\s*({'|'.join(values)})\s*=", line)]
+    written = [f"{key} = {toml(value)}" for key, value in values.items()]
+    return _checked([*lines[: start + 1], *written, *section, *lines[end:]], expected, name)
+
+
+def with_top(text: str, **values: str) -> str:
+    """The settings with a new email or about_me, which stand above the first section."""
+    expected = parse(text)
+    for key, value in values.items():
+        setattr(expected, key, value)
+    lines = text.splitlines()
+    end = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+    top = [line for line in lines[:end] if not re.match(rf"\s*({'|'.join(values)})\s*=", line)]
+    return _checked([f"{k} = {toml(v)}" for k, v in values.items()] + top + lines[end:], expected, "top")
+
+
+def with_options(text: str, name: str, **values) -> str:
+    """The settings with some values of [run], [watch] or [unsubscribe] changed."""
+    expected = parse(text)
+    for key, value in values.items():
+        setattr(getattr(expected, name), key, value)
+    return _with_values(text, name, values, expected)
+
+
+def with_lists(text: str, categories: Categories, hide: list[str]) -> str:
+    """The settings with other types, importance levels and hidden labels. These change together, as hide names them."""
+    for name, least, most in (("types", 2, 50), ("importance", 3, 9)):
+        _names(getattr(categories, name), name, least, most)
+    check_hide(hide, categories)
+    expected = parse(text)
+    expected.categories, expected.run.hide = categories, hide
+    lines, start, end = _find_section(text, "run")
+    section = [line for line in lines[start + 1 : end] if not re.match(r"\s*hide\s*=", line)]
+    text = "\n".join([*lines[: start + 1], f"hide = {toml(hide)}", *section, *lines[end:]])
+    for name in ("types", "importance"):
+        lines, start, end = _find_section(text, name)
+        # Comments and blank lines at the end belong to the next section.
+        while end > start + 1 and (not lines[end - 1].strip() or lines[end - 1].lstrip().startswith("#")):
+            end -= 1
+        written = [f"{toml(k)} = {toml(v)}" for k, v in getattr(categories, name).items()]
+        text = "\n".join([*lines[: start + 1], *written, *lines[end:]])
+    return _checked(text.splitlines(), expected, "types")
 
 
 def with_ai(text: str, ai: AIConfig) -> str:
@@ -327,12 +385,16 @@ def with_categories(text: str) -> str:
     return text
 
 
+def exists() -> bool:
+    return bool(os.environ.get(SETTINGS_ENV)) or settings_file().exists()
+
+
 def read_settings() -> str:
     if os.environ.get(SETTINGS_ENV):
         return os.environ[SETTINGS_ENV]
     path = settings_file()
     if not path.exists():
-        raise ConfigError(f"No settings yet. Run: email-sorter setup  (expected {path})")
+        raise ConfigError(f"Not set up yet. Open the control panel, or run: email-sorter setup")
     return path.read_text(encoding="utf-8-sig")  # some Windows editors put a mark in front
 
 
@@ -361,7 +423,7 @@ def get_password(email: str) -> str:
     except keyring.errors.KeyringError:  # a server or container usually has nowhere to keep one
         password = None
     if not password:
-        raise ConfigError(f"No Gmail app password saved. Run: email-sorter setup  (on a server, set {PASSWORD_ENV})")
+        raise ConfigError(f"No Gmail app password saved. Connect Gmail in the control panel, or run: email-sorter setup  (on a server, set {PASSWORD_ENV})")
     return password
 
 

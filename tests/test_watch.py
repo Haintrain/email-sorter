@@ -133,3 +133,33 @@ def test_changed_settings_apply_without_a_restart(state):
 
     go(box, state, change)
     assert INBOX not in box.mails[1].labels and "Type/Jobs" in box.mails[1].labels
+
+
+def test_paused_means_nothing_is_sorted_until_asked(state):
+    state.set_meta("paused", "1")
+    state.set_meta("last_success", "0")
+    box, seen = WatchedBox([mail(1)]), []
+    go(box, state, lambda: (seen.append(state.is_sorted(1001)), state.ask("sort")), lambda: box.receive(mail(2)))
+    assert seen == [False] and state.is_sorted(1001) and not state.is_sorted(1002)
+
+
+def test_once_a_day_leaves_new_mail_for_the_daily_run(state):
+    settings("[watch]\non_arrival = false\n")
+    box = WatchedBox([mail(1)])
+    go(box, state, lambda: state.set_meta("last_success", "0") if not state.is_sorted(1001) else None)
+    assert state.is_sorted(1001)
+    go(box, state, lambda: box.receive(mail(2)), lambda: None)
+    assert not state.is_sorted(1002)
+
+
+def test_showing_a_label_again_puts_its_mail_back(state):
+    settings('[run]\nhide = ["Jobs"]\n')
+    box = WatchedBox([mail(1)])
+
+    def show():
+        assert INBOX not in box.mails[1].labels
+        settings()
+        state.ask("unhide")
+
+    go(box, state, show)
+    assert INBOX in box.mails[1].labels
