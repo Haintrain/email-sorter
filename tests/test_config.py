@@ -1,3 +1,7 @@
+import os
+import subprocess
+import sys
+
 import pytest
 
 from email_sorter import cli
@@ -67,3 +71,9 @@ def test_edit_writes_the_lists_out_once(tmp_path, monkeypatch, capsys):
     path.write_text('email = "a"\n[types]\n', encoding="utf-8")
     assert cli.main(["edit"]) == 1  # still opens the editor, and says what is wrong
     assert "email-sorter edit" in capsys.readouterr().err
+
+
+def test_emoji_do_not_stop_an_output_that_cannot_show_them(tmp_path):
+    env = {**os.environ, "EMAIL_SORTER_HOME": str(tmp_path), "PYTHONIOENCODING": "cp1252", "PYTHONPATH": "src"}
+    done = subprocess.run([sys.executable, "-m", "email_sorter", "tell", "Hi 👋"], env=env, capture_output=True)
+    assert done.returncode == 0 and b"Hi ?" in done.stdout
