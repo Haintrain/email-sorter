@@ -90,6 +90,7 @@ input[type=checkbox], input[type=radio] { width: 18px; height: 18px; margin: 0; 
 .field { display: grid; gap: 5px; } .field > span:first-child { font-weight: 600; }
 .check { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; } .check input { margin-top: 3px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+.tiles.five { grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); }
 .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: grid; gap: 2px; align-content: start; }
 .tile b { font-size: 1.9rem; font-weight: 650; line-height: 1.2; }
 .people { display: grid; }

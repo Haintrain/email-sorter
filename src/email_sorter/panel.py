@@ -33,6 +33,7 @@ from . import config as cfg
 from . import state as st
 from .ai import ClassifyError
 from .classify import classify, try_ai
+from .junk import junk, lists
 from .mailbox import Mailbox, MailError
 from .run import labels_to_verdict, unsorted, unsubscribe_from
 from .state import State
@@ -210,6 +211,7 @@ class Panel:
                 "last_look": float(state.get_meta("last_look") or 0) or None,
                 "problem": state.get_meta("last_error") or "",
                 "suggestions": len(state.senders(st.SUGGESTED)),
+                "junk": bool(lists(cfg.data_dir())),
                 "gmail": False, "ready": False, "email": "",
             }  # fmt: skip
             try:
@@ -262,6 +264,9 @@ class Panel:
     def get_stats(self, query) -> dict:
         with self.state() as state:
             return statistics(state, cfg.load())
+
+    def get_junk(self, query) -> dict:
+        return junk(cfg.data_dir())
 
     # new mail
 

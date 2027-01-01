@@ -3,12 +3,14 @@
 python tests/demo.py            then open the address it prints
 """
 
+import csv
 import json
 import os
 import random
 import sys
 import tempfile
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from email_sorter import config as cfg
@@ -168,6 +170,38 @@ def demo_ai(prompt, schema):
     return json.dumps({"emails": answers})
 
 
+# Old promotions: address, name, first and last year, emails a year. Bramble changed its name and website on the way.
+JUNK = [
+    ("hello@bigbramble.example", "Big Bramble", 2014, 2018, 260),
+    ("hello@bigbramble.example", "Bramble", 2018, 2018, 20),
+    ("hello@bramble.example", "Bramble", 2019, 2024, 310),
+    ("hello@fastfashion.example", "Loom & Lane", 2016, 2024, 290),
+    ("deals@travel.example", "Skyhopper", 2013, 2024, 130),
+    ("offers@travel.example", "Skyhopper Last Minute", 2017, 2020, 90),
+    ("noreply@forum.example", "Woodworkers Forum", 2013, 2016, 170),
+    ("crust@pizza.example", "Slice Society", 2017, 2024, 210),
+    ("news@vitamins.example", "Vita Barn", 2018, 2023, 150),
+    ("club@gym.example", "Gym Club", 2015, 2019, 75),
+    ("crate@boxes.example", "Mystery Crate Monthly", 2016, 2021, 60),
+    ("play@towers.example", "Towers & Trolls <b>Online</b>", 2013, 2018, 45),
+    ("info@gadgets.example", "", 2019, 2022, 30),
+    ("learn@courses.example", "Learn Anything", 2015, 2023, 38),
+]
+
+
+def write_junk(folder, seed=2) -> int:
+    """A made-up list for the page "All-time junk mail". Returns how many emails are in it."""
+    luck, rows = random.Random(seed), []
+    for address, name, first, last, yearly in JUNK:
+        for year in range(first, last + 1):
+            for _ in range(round(yearly * luck.uniform(0.7, 1.3))):
+                at = datetime(year, 1, 1) + timedelta(days=luck.randrange(365), seconds=luck.randrange(86400))
+                rows.append([f"{len(rows):x}", f"{at:%Y-%m-%d %H:%M:%S}", address, name])
+    with open(Path(folder, "old-promotions.csv"), "w", encoding="utf-8-sig", newline="") as file:
+        csv.writer(file).writerows([["message_id", "received", "sender", "sender_name"], *rows])
+    return len(rows)
+
+
 def main():
     os.environ.setdefault("EMAIL_SORTER_HOME", tempfile.mkdtemp(prefix="email-sorter-demo-"))
     os.environ.setdefault(cfg.PASSWORD_ENV, "demo")
@@ -186,6 +220,8 @@ def main():
         memory.set_sender("gone@oldshop.example", state.UNSUBSCRIBED, name="Old Shop", detail="one-click unsubscribe", received=84)
         memory.set_sender("club@gym.example", state.MANUAL, name="Gym Club", detail="https://gym.example/u", received=31)
         memory.close()
+        if "--no-junk" not in sys.argv:
+            write_junk(cfg.data_dir())
     cli.start_logging()
     box = DemoBox()
     print(panel.address(), flush=True)
