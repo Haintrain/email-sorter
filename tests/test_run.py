@@ -326,3 +326,19 @@ def test_few_emails_bring_few_corrections_and_the_same_sender_first(state):
     r.sort_mail(FakeBox([mail(1)]), state, config(), ask=lambda p, s: prompts.append(p) or '{"emails": []}')
     assert prompts[0].count("other.example") == 7 and '"from": "n@shop.example"' in prompts[0]
     assert state.usage(1)[0] == 1 and state.usage(1)[1] > 100  # no count from this AI, so an estimate
+
+
+def test_memory_from_an_older_version_gets_room_for_summaries(tmp_path):
+    import sqlite3
+
+    old = sqlite3.connect(tmp_path / "state.db")
+    old.execute("CREATE TABLE sorted (msgid INTEGER PRIMARY KEY, sender TEXT, subject TEXT, type TEXT, importance TEXT, at REAL)")
+    old.execute("INSERT INTO sorted VALUES (1, 'a', 's', 'Jobs', '3 Low', 1)")
+    old.commit()
+    old.close()
+    state = State(tmp_path / "state.db")
+    assert state.verdict(1)["summary"] == ""
+    state.record_sorted(1, "a", "s", "Jobs", "3 Low", "Interview on Tuesday")
+    state.record_sorted(1, "a", "s", "Jobs", "2 Worth reading")  # a later change of label keeps it
+    assert (state.verdict(1)["summary"], state.verdict(1)["importance"]) == ("Interview on Tuesday", "2 Worth reading")
+    state.close()

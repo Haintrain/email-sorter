@@ -10,7 +10,7 @@ from demo import ADDRESS, DemoBox, demo_ai
 
 from email_sorter import config as cfg
 from email_sorter import panel as p
-from email_sorter import reader, stats
+from email_sorter import stats
 from email_sorter import state as st
 from email_sorter.mailbox import INBOX
 from email_sorter.run import run, scan, watch_opens
@@ -85,7 +85,6 @@ def memory():
 
 def test_only_a_browser_the_app_opened_gets_in(stranger):
     assert stranger.send("GET", "/api/status")[0] == 401
-    assert stranger.send("GET", "/letter?id=1")[0] == 401
     assert stranger.send("POST", "/api/control", '{"action": "pause"}', **{"X-Email-Sorter": "1"})[0] == 401
     for bad in ("", "x", "99999999999.00", p.ticket(p.secret(), time.time() - 120)):
         stranger.send("GET", f"/open?ticket={bad}")
@@ -107,69 +106,30 @@ def test_it_knows_no_other_files(browser):
         assert browser.send("GET", path)[0] == 404
 
 
-# --- reading
+# --- new mail
 
 
-def test_an_email_cannot_reach_the_panel_or_the_internet(browser, box):
-    uid = next(u for u, (_, raw) in box.mails.items() if b"Fern" in raw)
-    status, page = browser.send("GET", f"/letter?id={box.mails[uid][0].msgid}")
-    policy = browser.headers["Content-Security-Policy"]
-    assert status == 200 and "Monstera" in page and "Follow the delivery" in page
-    for gone in ("<script", "javascript:", "<form", "<input", "track.example", "logo.png", "Preview text"):
-        assert gone not in page
-    assert policy.startswith("sandbox allow-popups") and "allow-scripts" not in policy and "allow-same-origin" not in policy
-    assert "default-src 'none'" in policy and "https:" not in policy
-    _, page = browser.send("GET", f"/letter?id={box.mails[uid][0].msgid}&pictures=1&view=original")
-    assert "https://shop.example/logo.png" in page and "track.example" not in page and "<script" not in page
-
-
-@pytest.mark.parametrize("simple", [True, False])
-@pytest.mark.parametrize(
-    "html",
-    [
-        "<style></style><script>x</script></style>",
-        "<style>a{}</sty<script>alert(1)</script></style>",
-        '<a href="java\nscript:alert(1)">x</a>',
-        '<p onclick="alert(1)" STYLE="x">x</p>',
-        "<svg><script>alert(1)</script></svg>",
-        '<img src=x onerror="alert(1)">',
-        '<meta http-equiv="refresh" content="0;url=https://evil.example">',
-        '<base href="https://evil.example"><link rel="dns-prefetch" href="//evil.example">',
-        "<iframe srcdoc='<script>alert(1)</script>'></iframe>",
-        "<math><mtext><style><img src=x onerror=alert(1)></style>",
-        '<div title="&quot;><script>alert(1)</script>">x</div>',
-    ],
-)
-def test_hostile_markup_does_not_survive(html, simple):
-    page, _ = reader.page(reader.Letter(html=html), simple=simple, remote=True)
-    body = page.partition("<body>")[2].lower()
-    for bad in ("<script", "<iframe", "<meta", "<base", "<link", "onerror=", "onclick=", "javascript:", "<svg", "evil.example"):
-        assert bad not in body
-
-
-def test_text_mail_gets_links_and_broken_heads_do_not_hide_it():
-    page, _ = reader.page(reader.Letter(plain="See https://a.example/x?a=1&b=2. <b>"))
-    assert 'href="https://a.example/x?a=1&amp;b=2"' in page and "&lt;b&gt;" in page
-    assert "Hello" in reader.page(reader.Letter(html="<head><style>x</style><body><p>Hello"))[0]
-
-
-def test_lists_show_the_right_mail(browser, box):
+def test_only_new_mail_is_listed_hidden_mail_too(browser, box):
     with closing(memory()) as state:
         run(box, state, cfg.load(), "pw", ask=demo_ai)
-    noise, low = browser.get("mail", level="4 Noise"), browser.get("mail", level="3 Low")
-    assert noise["total"] and not any(m["inbox"] for m in noise["emails"])  # hidden, but still listed here
-    assert all(m["inbox"] and m["importance"] == "3 Low" for m in low["emails"])
-    assert {m["name"] for m in browser.get("mail", search="plants")["emails"]} == {"Fern & Pot"}
-    assert browser.get("unread")["levels"]["4 Noise"] == noise["total"] - sum(m["seen"] for m in noise["emails"])
+    new = browser.get("mail")
+    shown = {int(m["id"]): m for m in new["emails"]}
+    recent = time.time() - 14 * 86400
+    assert shown.keys() == {m.msgid for m, _ in box.mails.values() if not m.seen and m.at > recent}
+    noise = [m for m in shown.values() if m["importance"] == "4 Noise"]
+    assert noise and not any(INBOX in box.mails[box.find(int(m["id"]))][0].labels for m in noise)
+    assert all(m["link"].startswith("https://") for m in shown.values())
+    browser.post("mail", id=new["emails"][0]["id"], seen=True)
+    assert browser.get("mail")["total"] == new["total"] - 1
 
 
 def test_changing_an_email(browser, box):
     uid = max(box.mails)
     meta = box.mails[uid][0]
     browser.post("mail", id=str(meta.msgid), type="Jobs", importance="2 Worth reading", seen=True)
-    now = browser.post("mail", id=str(meta.msgid), importance="3 Low", inbox=False)
-    assert (now["type"], now["importance"], now["seen"], now["inbox"]) == ("Jobs", "3 Low", True, False)
-    assert {"Type/Jobs", "Priority/3 Low"} == {label for label in meta.labels if "/" in label} and INBOX not in meta.labels
+    now = browser.post("mail", id=str(meta.msgid), importance="3 Low")
+    assert (now["type"], now["importance"], now["seen"]) == ("Jobs", "3 Low", True)
+    assert {"Type/Jobs", "Priority/3 Low"} == {label for label in meta.labels if "/" in label}
     state = memory()
     assert state.set_by_user(meta.msgid) and state.corrections()[0]["importance"] == "3 Low"
     state.close()
@@ -283,26 +243,3 @@ def test_statistics_add_up(browser, box):
 
 def test_statistics_of_an_empty_mailbox(browser):
     assert browser.get("stats")["received"] == 0
-
-
-def test_opening_an_email_does_not_wait_for_the_counting(browser, box, monkeypatch):
-    started, finish = threading.Event(), threading.Event()
-    real = box.with_label
-
-    def slow(*args):
-        started.set()
-        finish.wait(5)
-        return real(*args)
-
-    monkeypatch.setattr(box, "with_label", slow)
-    counting = threading.Thread(target=browser.send, args=("GET", "/api/unread"))
-    counting.start()
-    assert started.wait(5)
-    uid = max(box.mails)
-    first = browser.get("letter", id=box.mails[uid][0].msgid)
-    assert counting.is_alive()
-    finish.set()
-    counting.join()
-    browser.post("mail", id=first["id"], seen=not first["seen"], inbox=False)
-    again = browser.get("letter", id=first["id"])
-    assert again["seen"] is not first["seen"] and not again["inbox"]
