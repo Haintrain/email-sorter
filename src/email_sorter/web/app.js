@@ -6,7 +6,7 @@ const $main = document.getElementById("main");
 const $rail = document.getElementById("rail");
 let trip = 0; // counts page changes
 let status = {};
-let unread = { inbox: 0, levels: {} };
+let news = { total: 0, emails: null }; // mail that is not opened yet
 
 // --- helpers -----------------------------------------------------------------------------------
 
@@ -81,8 +81,8 @@ function when(at) {
   if (!at) return "never";
   const day = new Date(at * 1000).toDateString();
   if (day === new Date().toDateString()) return date(at, { hour: "numeric", minute: "2-digit" });
-  const thisYear = new Date(at * 1000).getFullYear() === new Date().getFullYear();
-  return date(at, { day: "numeric", month: "short", year: thisYear ? undefined : "numeric" });
+  const recent = Date.now() / 1000 - at < 300 * 86400;
+  return date(at, { day: "numeric", month: "short", year: recent ? undefined : "numeric" });
 }
 
 function span(seconds) {
@@ -101,13 +101,12 @@ function dot(level) {
 
 // --- the rail ----------------------------------------------------------------------------------
 
-const go = (...parts) => `#/${parts.map(encodeURIComponent).join("/")}`;
+const isHidden = (mail) => status.hidden.includes(mail.type) || status.hidden.includes(mail.importance);
 
 function drawRail() {
   const here = location.hash || "#/";
-  const item = (url, name, { count, mark } = {}) =>
-    h("a", { href: url, "aria-current": here === url ? "page" : undefined }, mark, h("span", { class: "name" }, name), count ? h("span", { class: "count" }, number(count)) : null);
-  const typesOpen = $rail.querySelector("details")?.open ?? here.startsWith("#/type/");
+  const item = (url, name, { count } = {}) =>
+    h("a", { href: url, "aria-current": here === url ? "page" : undefined }, h("span", { class: "name" }, name), count ? h("span", { class: "count" }, number(count)) : null);
   const state = status.busy || (status.waiting ? "Starting…" : status.paused ? "Sorting is paused" : status.on_arrival ? "Sorting as mail arrives" : "Sorting once a day");
   $rail.classList.remove("open");
   $rail.replaceChildren(
@@ -115,10 +114,7 @@ function drawRail() {
       h("button", { id: "menu", class: "quiet", onclick: () => $rail.classList.toggle("open") }, "Menu")),
     ...(status.ready && status.gmail
       ? [
-          item("#/", "Inbox", { count: unread.inbox }),
-          ...status.importance.map((level) => item(go("level", level), level, { count: unread.levels[level], mark: dot(level) })),
-          h("details", { open: typesOpen }, h("summary", {}, "Types"), status.types.map((type) => item(go("type", type), type))),
-          h("hr"),
+          item("#/", "New mail", { count: news.emails?.filter((mail) => !isHidden(mail)).length }),
           item("#/unsubscribe", "Unsubscribe", { count: status.suggestions }),
           item("#/statistics", "Statistics"),
           item("#/sorting", "How mail is sorted"),
@@ -144,194 +140,76 @@ async function refreshStatus() {
   drawRail();
 }
 
-async function refreshUnread() {
+async function refreshMail() {
   if (!status.gmail) return;
-  unread = await api("unread");
+  news = await api("mail");
   drawRail();
 }
 
 // --- mail --------------------------------------------------------------------------------------
 
-let list = { query: {}, total: 0, emails: [], open: null };
-let original = localStorage.getItem("view") === "original";
+let onlyType = "";
 
-async function mailPage(title, query, explanation) {
-  list = { query, total: 0, emails: [], open: null };
-  const search = h("input", { type: "search", placeholder: "Search all mail", "aria-label": "Search all mail", value: query.search || "" });
-  const rows = h("div", { class: "rows" }, h("p", { class: "more soft" }, "Loading…"));
-  const reading = h("section", { class: "reading", "aria-label": "Email" });
-  const page = h("div", { class: "mail" },
-    h("section", { class: "list", "aria-label": title },
-      h("header", {}, h("h1", {}, title),
-        h("form", { onsubmit: (e) => { e.preventDefault(); location.hash = search.value.trim() ? go("search", search.value.trim()) : "#/"; } }, search)),
-      rows),
-    reading);
-  $main.replaceChildren(page);
-  list.rows = rows;
-  list.reading = reading;
-  list.page = page;
-  nothingOpen(explanation);
-  await loadMail(list);
+async function mailPage() {
+  const rows = h("div", { id: "new-mail", class: "page" }, h("p", { class: "soft" }, "Loading…"));
+  const type = h("select", { "aria-label": "Type", onchange: () => { onlyType = type.value; drawMail(); } },
+    h("option", { value: "" }, "All types"), status.types.map((name) => h("option", { value: name, selected: name === onlyType }, name)));
+  page("New mail", "",
+    status.problem ? h("div", { class: "note error" }, h("span", {}, `Last problem: ${status.problem}`)) : null,
+    h("div", { class: "filter" }, h("p", { class: "soft", id: "about-new" }, "Not opened yet. Click an email to open it in Gmail."), type),
+    rows);
+  if (news.emails) drawMail();
+  const mine = trip;
+  await refreshMail();
+  if (mine === trip) drawMail();
 }
 
-function nothingOpen(text) {
-  const note = status.problem ? h("div", { class: "note error" }, h("span", {}, `Last problem: ${status.problem}`)) : null;
-  list.reading.replaceChildren(h("div", { class: "empty" }, note, h("p", {}, text || "Choose an email to read it here.")));
-}
-
-async function loadMail(mine, more = false) {
-  let answer;
-  try {
-    answer = await ask("mail", { ...mine.query, start: more ? mine.emails.length : 0 });
-  } catch (error) {
-    if (!mine.emails.length) mine.rows.replaceChildren(h("p", { class: "more bad" }, error.message), h("div", { class: "more" }, h("button", { onclick: () => loadMail(mine) }, "Try again")));
-    else toast(error.message);
-    return;
+function drawMail() {
+  const box = document.getElementById("new-mail");
+  if (!box || box.contains(document.activeElement) && document.activeElement.matches("select")) return; // not under an open menu
+  const open = new Set([...box.querySelectorAll("details[open]")].map((one) => one.dataset.level));
+  const all = news.emails.filter((mail) => !onlyType || mail.type === onlyType);
+  const shown = all.filter((mail) => !isHidden(mail)), hidden = all.filter(isHidden);
+  const sections = [...status.importance, ""].map((level) => {
+    const mails = shown.filter((mail) => mail.importance === level);
+    return mails.length ? h("section", { class: "card mails" }, h("h2", {}, level ? dot(level) : null, level || "Not sorted yet", h("span", { class: "soft" }, number(mails.length))), mails.map(mailRow)) : null;
+  }).filter(Boolean);
+  if (!sections.length) sections.push(h("section", { class: "card" }, h("h2", {}, "All clear"), h("p", { class: "soft" }, "You have opened everything that matters.")));
+  if (hidden.length) {
+    sections.push(h("details", { class: "card mails", "data-level": "hidden", open: open.has("hidden") },
+      h("summary", {}, `Hidden from your inbox (${number(hidden.length)})`), hidden.map(mailRow)));
   }
-  if (mine !== list) return; // the user went somewhere else meanwhile
-  const known = new Set(mine.emails.map((mail) => mail.id));
-  mine.emails = more ? [...mine.emails, ...answer.emails.filter((mail) => !known.has(mail.id))] : answer.emails;
-  mine.total = answer.total;
-  drawList();
+  document.getElementById("about-new").textContent = `Not opened yet, from the last ${many(news.days, "day")}. Click an email to open it in Gmail.`
+    + (news.total > news.emails.length ? ` These are the newest ${number(news.emails.length)} of ${number(news.total)}.` : "");
+  box.replaceChildren(...sections);
 }
 
-function drawList() {
-  const nodes = [];
-  let day = "";
-  const today = new Date().toDateString(), yesterday = new Date(Date.now() - 86400000).toDateString();
-  for (const mail of list.emails) {
-    const its = new Date(mail.at * 1000).toDateString();
-    const name = its === today ? "Today" : its === yesterday ? "Yesterday" : date(mail.at, { weekday: "long", day: "numeric", month: "long", year: its.slice(-4) === today.slice(-4) ? undefined : "numeric" });
-    if (name !== day) nodes.push(h("div", { class: "day" }, (day = name)));
-    nodes.push(h("button", {
-      class: `mail-row ${mail.seen ? "" : "unread"}`, "data-id": mail.id,
-      "aria-current": list.open?.id === mail.id ? "true" : undefined, onclick: () => openMail(mail),
-    },
-      mail.importance ? dot(mail.importance) : h("span"),
-      h("span", { class: "from" }, mail.name, mail.seen ? "" : h("span", { class: "sr" }, " (unread)")),
-      h("span", { class: "when" }, date(mail.at, { hour: "numeric", minute: "2-digit" })),
-      h("span", { class: "subject" }, mail.subject || "(no subject)")));
-  }
-  if (!nodes.length) nodes.push(h("p", { class: "more soft" }, list.query.search ? "Nothing found." : "Nothing here. All clear."));
-  if (list.emails.length < list.total) {
-    const mine = list;
-    nodes.push(h("div", { class: "more" }, h("button", { onclick: (e) => busy(e.target, "Loading…", () => loadMail(mine, true)) }, `Show more (${number(list.total - list.emails.length)} left)`)));
-  }
-  const top = list.rows.scrollTop;
-  list.rows.replaceChildren(...nodes);
-  list.rows.scrollTop = top;
-}
-
-function changed(mail, now) {
-  Object.assign(mail, now);
-  drawList();
-}
-
-async function change(mail, data) {
-  try {
-    changed(mail, await api("mail", { id: mail.id, ...data }));
-    return true;
-  } catch (error) {
-    toast(error.message);
-    return false;
-  }
-}
-
-async function openMail(mail) {
-  const mine = list;
-  mine.open = mail;
-  mine.page.classList.add("open");
-  drawList();
-  mine.reading.replaceChildren(h("div", { class: "empty" }, "Opening…"));
-  let letter;
-  try {
-    letter = await ask("letter", { id: mail.id, view: original ? "original" : "simple" });
-  } catch (error) {
-    if (mine.open === mail) mine.reading.replaceChildren(h("div", { class: "empty" }, h("p", { class: "bad" }, error.message), h("button", { onclick: closeMail }, "Close")));
-    return;
-  }
-  if (mine !== list || mine.open !== mail) return;
-  showLetter(mail, letter);
-  if (!mail.seen) change(mail, { seen: true }).then(refreshUnread).catch(() => {});
-}
-
-function closeMail() {
-  list.open = null;
-  list.page.classList.remove("open");
-  drawList();
-  nothingOpen();
-}
-
-function nextMail(step) {
-  const index = list.emails.indexOf(list.open), next = list.emails[index + step];
-  if (next) openMail(next).then(() => list.rows.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }));
-}
-
-async function archive(mail) {
-  const back = !mail.inbox;
-  if (!(await change(mail, { inbox: back }))) return;
-  toast(back ? "Back in the inbox" : "Out of the inbox. It is still in All Mail.");
-  if (!back && !list.query.search && !list.query.type) {
-    const index = list.emails.indexOf(mail);
-    list.emails.splice(index, 1);
-    list.total -= 1;
-    if (list.emails[index]) openMail(list.emails[index]);
-    else closeMail();
-  } else if (list.open === mail) openMail(mail);
-  refreshUnread().catch(() => {});
-}
-
-function showLetter(mail, letter) {
-  const frame = h("iframe", { title: "The email", sandbox: "allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer" });
-  const show = (pictures) => {
-    frame.src = `/letter?${new URLSearchParams({ id: mail.id, view: original ? "original" : "simple", pictures: pictures ? "1" : "0" })}`;
-  };
+function mailRow(mail) {
   const pick = (key, names, label) =>
     h("select", {
-      "aria-label": label, title: `${label}. Changing it teaches the AI.`,
+      class: "small", "aria-label": `${label} of ${mail.subject}`, title: `${label}. Changing it teaches the AI.`,
       onchange: async (e) => {
-        if (await change(mail, { [key]: e.target.value })) toast("Changed. The AI will learn from this.");
-        else e.target.value = mail[key];
+        const select = e.target;
+        select.blur();
+        const now = await busy(select, "", () => api("mail", { id: mail.id, [key]: select.value }));
+        if (now) { Object.assign(mail, now); toast("Changed. The AI will learn from this."); }
+        drawMail();
       },
     }, mail[key] ? null : h("option", { value: "", selected: true, disabled: true }, label), names.map((name) => h("option", { value: name, selected: name === mail[key] }, name)));
-  const look = (value, text) =>
-    h("button", { "aria-pressed": String(original === value), onclick: () => { original = value; localStorage.setItem("view", value ? "original" : "simple"); openMail(mail); } }, text);
-  list.reading.replaceChildren(
-    h("div", { class: "tools" },
-      h("button", { class: "only-narrow quiet", onclick: closeMail }, "‹ Back"),
-      h("button", { onclick: () => archive(mail), title: "E" }, mail.inbox ? "Archive" : "Move to inbox"),
-      h("button", { title: "U", onclick: () => markUnread(mail) }, "Mark unread"),
-      h("span", { class: "gap" }),
-      h("a", { class: "button", href: letter.gmail, target: "_blank", rel: "noopener noreferrer" }, "Reply in Gmail")),
-    h("div", { class: "letter-head" },
-      h("h1", {}, letter.subject || "(no subject)"),
-      h("div", { class: "who" }, h("strong", {}, letter.name), " ", letter.name !== letter.sender ? h("span", { class: "soft" }, letter.sender) : null),
-      h("div", { class: "small soft" }, date(letter.at, { dateStyle: "full", timeStyle: "short" }), letter.to ? ` · to ${letter.to}` : ""),
-      h("div", { class: "labels" },
-        pick("importance", status.importance, "Importance"),
-        pick("type", status.types, "Type"),
-        letter.designed ? h("span", { class: "choice", role: "group", "aria-label": "How to show it" }, look(false, "Simple"), look(true, "Original")) : null),
-      letter.attachments.length ? h("div", { class: "small" }, `${many(letter.attachments.length, "attachment")}: ${letter.attachments.join(", ")}. Open the email in Gmail to get ${letter.attachments.length === 1 ? "it" : "them"}.`) : null,
-      letter.confirmed ? null : h("div", { class: "note error" }, h("span", {}, "Gmail could not confirm that this really comes from that address. Be careful with its links.")),
-      letter.pictures ? h("div", { class: "note" },
-        h("span", { class: "small" }, `${many(letter.pictures, "picture")} not loaded. Loading pictures can tell the sender that you opened the email.`),
-        h("button", { onclick: (e) => { show(true); e.target.closest(".note").remove(); } }, "Load pictures")) : null),
-    frame,
-  );
-  show(false);
+  return h("div", { class: "mail-row" },
+    h("a", { href: mail.link, target: "_blank", rel: "noopener noreferrer" },
+      h("span", {}, h("strong", {}, mail.name), mail.summary ? h("span", { class: "subject" }, `  ${mail.subject}`) : null),
+      h("span", { class: mail.summary ? "summary" : "subject" }, mail.summary || mail.subject || "(no subject)")),
+    h("span", { class: "when" }, when(mail.at)),
+    h("span", { class: "fix" }, pick("importance", status.importance, "Importance"), pick("type", status.types, "Type"),
+      h("button", { class: "quiet small", onclick: async (e) => {
+        if (!(await busy(e.target, "", () => api("mail", { id: mail.id, seen: true })))) return;
+        news.emails = news.emails.filter((one) => one !== mail);
+        news.total -= 1;
+        drawMail();
+        drawRail();
+      } }, "Mark read")));
 }
-
-async function markUnread(mail) {
-  if (!(await change(mail, { seen: false }))) return;
-  closeMail();
-  refreshUnread().catch(() => {});
-}
-
-document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select") || !list.page?.isConnected) return;
-  const keys = { j: () => nextMail(1), k: () => nextMail(-1), e: () => list.open && archive(list.open), u: () => list.open && markUnread(list.open), Escape: () => list.open && closeMail() };
-  keys[e.key]?.();
-});
 
 // --- pages that are not mail -------------------------------------------------------------------
 
@@ -639,7 +517,7 @@ async function setupPage(step) {
         h("div", { class: "foot" },
           h("button", { onclick: (e) => busy(e.target, "Sorting a few emails…", async () => {
             const { emails } = await api("preview");
-            result.replaceChildren(emails.length ? table(["Sender", "Subject", "Type", "Importance"], emails.map((m) => [m.name, m.subject, m.type, m.importance])) : "There is no new mail to sort.");
+            result.replaceChildren(emails.length ? table(["Sender", "Summary", "Type", "Importance"], emails.map((m) => [m.name, m.summary || m.subject, m.type, m.importance])) : "There is no new mail to sort.");
           }) }, "Show a preview"),
           h("button", { class: "primary", onclick: async (e) => { await control(e.target, "resume"); location.hash = "#/"; toast("Sorting has started. The first labels appear in a minute or two."); } }, "Start sorting")),
         result);
@@ -653,10 +531,7 @@ async function setupPage(step) {
 // --- finding the way ---------------------------------------------------------------------------
 
 const PAGES = {
-  "": () => mailPage("Inbox", {}),
-  level: (name) => mailPage(name, { level: name }, status.hidden.includes(name) ? "Mail here is kept out of your inbox." : undefined),
-  type: (name) => mailPage(name, { type: name }),
-  search: (text) => mailPage("Search", { search: text }),
+  "": mailPage,
   unsubscribe: unsubscribePage,
   statistics: statisticsPage,
   sorting: sortingPage,
@@ -668,7 +543,6 @@ const PAGES = {
 async function route() {
   const mine = ++trip;
   const [name, ...rest] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  list = {};
   try {
     await refreshStatus();
     if (mine !== trip) return;
@@ -676,11 +550,11 @@ async function route() {
     else await (PAGES[name] || PAGES[""])(...rest);
     $main.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-    if (status.gmail) await refreshUnread();
+    if (status.gmail && PAGES[name] !== mailPage) await refreshMail();
   } catch (error) {
     if (mine !== trip) return;
     if (error.code === 401) page("Open it from the Start menu", "For your safety, this page only works in a browser that Email Sorter opened itself. Choose Email Sorter in the Start menu.");
-    else if (!$main.childElementCount || !list.page) page("That did not work", error.message, h("div", {}, h("button", { onclick: route }, "Try again")));
+    else if (name || !news.emails) page("That did not work", error.message, h("div", {}, h("button", { onclick: route }, "Try again")));
     else toast(error.message);
   }
 }
@@ -688,8 +562,6 @@ addEventListener("hashchange", route);
 route();
 
 setInterval(() => document.hidden || refreshStatus().catch(() => {}), 15_000);
-setInterval(() => {
-  if (document.hidden || !status.gmail) return;
-  refreshUnread().catch(() => {});
-  if (list.page?.isConnected && list.emails.length <= 50) loadMail(list); // not while the user is deep in the list
-}, 60_000);
+const lookAgain = () => document.hidden || refreshMail().then(drawMail).catch(() => {});
+setInterval(lookAgain, 60_000);
+document.addEventListener("visibilitychange", lookAgain); // coming back from Gmail: what was opened there leaves the list

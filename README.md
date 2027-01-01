@@ -6,14 +6,15 @@ Sorts your Gmail by type and importance with an AI of your choice, and helps you
 It runs by itself on your Windows PC, or on a server: once a day, or as each email arrives. A control panel in your
 browser does the rest, so there are no commands to learn.
 
-![The control panel: sorted mail on the left, one email in the simple view on the right](docs/panel-mail.png)
+![The control panel: new mail by importance, each with its type](docs/panel-mail.png)
 
 - **Your categories.** Start with the built-in types and importance levels, or [write your own](#your-own-types-and-importance).
 - **Your AI.** Use a Claude or ChatGPT plan, an API key for almost any service, or a model on your own PC.
   [See the choices](#choose-your-ai).
 - **Your pace.** Sort once a day for the fewest tokens, or [as mail arrives](#sort-mail-as-it-arrives), with a daily limit.
 - **A quieter inbox.** [Hide the types you choose](#hide-mail-until-you-want-it) until you want to see them.
-- **Easier to read.** The [control panel](#the-control-panel) shows mail by importance, and takes the clutter out of each email.
+- **New mail at a glance.** The [control panel](#the-control-panel) lists what you have not opened yet, most important
+  first, with a one-line summary of each, so you often need not open it.
 - **Statistics, for fun.** How long you take to open mail, who never gets read, and when mail arrives.
 - **Your decision.** It never deletes mail, and by default it asks before it unsubscribes from anything.
 
@@ -40,12 +41,11 @@ Python, with `keyring` as the only required dependency. Windows Task Scheduler o
 the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible API, or a model on your own PC.
 
 - **Email text is treated as hostile.** The AI reads it with no way to run commands, read files or go online, and
-  any answer outside your lists of types and importances is dropped.
+  any type or importance outside your lists is dropped. Its summaries are only ever shown as text.
 - **Unsubscribing is guarded.** Requests go out only if Gmail verified the sender, only over HTTPS, and never to an
   address inside the home network. Redirects are not followed.
 - **The control panel is closed to everyone else.** It listens on this PC only, and lets in only a browser that the app opened.
-  Emails are rebuilt from a list of allowed tags, then shown in a sandboxed frame with no scripts and no access to the
-  internet. Pictures load when you ask for them.
+  Requests from other websites are refused. Subjects and sender names are only ever shown as text, never as part of the page.
 - **Interrupted runs are safe to repeat.** Progress is saved email by email in SQLite, and a missed day is caught up.
 - **It learns from you.** Labels you change in Gmail become examples for the next run.
 
@@ -55,7 +55,6 @@ the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible AP
 | `watch.py` | staying connected and sorting mail as it arrives |
 | `app.py` | the background program: `watch.py` and the control panel together |
 | `panel.py`, `web/` | the control panel: a small web server, and its pages in plain JavaScript |
-| `reader.py` | making an email safe and pleasant to read |
 | `stats.py` | the statistics |
 | `classify.py` | the prompt, and checking the answers |
 | `ai.py` | the ways to reach an AI |
@@ -81,9 +80,9 @@ the Start menu.
 
 ## The control panel
 
-- **Mail:** your inbox, each importance level and each type. *Simple* shows an email as plain, readable text. *Original* shows it as
-  it was designed. Archive it, mark it unread, or correct its type and importance, which teaches the AI. To reply, one button opens it in Gmail.
-  Keys: `J` and `K` for the next and previous email, `E` to archive, `U` for unread.
+- **New mail:** what you have not opened yet from the last 14 days, most important first, each with a one-line summary by the AI.
+  Click an email to open it in Gmail. If its
+  type or importance is wrong, change it right there, which teaches the AI.
 - **Unsubscribe:** the suggestions, each with *Keep* and *Unsubscribe*.
 - **Statistics:** see below.
 - **How mail is sorted:** types, importance levels, what to hide, and rules in your own words. Renaming one renames its Gmail label too.
@@ -209,7 +208,7 @@ What you `tell` it is in
 
 For each new email, the sender, subject and first 500 characters go to the AI you chose, along with
 what you told it and the sender and subject of up to 30 emails whose labels you corrected. With a model on your own PC, none
-of that leaves it. Passwords and API keys are kept in Windows Credential Manager, and the app's memory, statistics included, is one file next to the settings. The control panel sends nothing anywhere.
+of that leaves it. Passwords and API keys are kept in Windows Credential Manager, and the app's memory, with the summaries and statistics, is one file next to the settings. The control panel sends nothing anywhere.
 
 An app password gives full access to your mailbox. You can
 [revoke it](https://myaccount.google.com/apppasswords) at any time.

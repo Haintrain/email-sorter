@@ -8,7 +8,8 @@ from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sorted (
-    msgid INTEGER PRIMARY KEY, sender TEXT, subject TEXT, type TEXT, importance TEXT, at REAL);
+    msgid INTEGER PRIMARY KEY, sender TEXT, subject TEXT, type TEXT, importance TEXT, at REAL,
+    summary TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS corrections (
     msgid INTEGER PRIMARY KEY, sender TEXT, subject TEXT, type TEXT, importance TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS senders (
@@ -36,6 +37,12 @@ class State:
         self.db = sqlite3.connect(path, timeout=30)  # a command may run while `watch` is writing
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        if "summary" not in {row["name"] for row in self.db.execute("PRAGMA table_info(sorted)")}:  # from before 0.5
+            try:
+                self.db.execute("ALTER TABLE sorted ADD COLUMN summary TEXT DEFAULT ''")
+            except sqlite3.OperationalError as e:
+                if "duplicate" not in str(e):  # another part of the app was first
+                    raise
 
     def close(self) -> None:
         self.db.close()
@@ -59,11 +66,16 @@ class State:
     def is_sorted(self, msgid: int) -> bool:
         return self.db.execute("SELECT 1 FROM sorted WHERE msgid = ?", (msgid,)).fetchone() is not None
 
-    def record_sorted(self, msgid: int, sender: str, subject: str, type_: str, importance: str) -> None:
+    def record_sorted(
+        self, msgid: int, sender: str, subject: str, type_: str, importance: str, summary: str = ""
+    ) -> None:
+        """Without a summary, one that was written earlier stays."""
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO sorted VALUES (?, ?, ?, ?, ?, ?)",
-                (msgid, sender, subject, type_, importance, time.time()),
+                "INSERT INTO sorted VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (msgid) DO UPDATE SET sender = excluded.sender, "
+                "subject = excluded.subject, type = excluded.type, importance = excluded.importance, at = excluded.at, "
+                "summary = CASE excluded.summary WHEN '' THEN summary ELSE excluded.summary END",
+                (msgid, sender, subject, type_, importance, time.time(), summary),
             )
 
     def verdict(self, msgid: int) -> sqlite3.Row | None:

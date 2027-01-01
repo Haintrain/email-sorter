@@ -19,22 +19,21 @@ import socket
 import subprocess
 import threading
 import time
-from collections import OrderedDict
 from contextlib import closing, contextmanager
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import keyring.errors
 
-from . import ai, reader
+from . import ai
 from . import config as cfg
 from . import state as st
 from .ai import ClassifyError
 from .classify import classify, try_ai
-from .mailbox import INBOX, Mailbox, MailError, Message, parse_message
+from .mailbox import Mailbox, MailError
 from .run import labels_to_verdict, unsorted, unsubscribe_from
 from .state import State
 from .stats import statistics
@@ -46,8 +45,7 @@ PORT = 47615
 HOST = "email-sorter.localhost"
 COOKIE = "email-sorter"
 TICKET_SECONDS = 60
-PAGE = 50  # emails per page of the list
-LARGEST = 8_000_000  # bytes of one email to read, which covers the text and most pictures
+MOST_NEW = 300  # new emails to list, newest first
 KEEP_CONNECTED = 300  # seconds without a question before the connection to Gmail is dropped
 PREVIEW = 15
 MAX_BODY = 200_000
@@ -63,7 +61,7 @@ FILES = {
 }
 POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    "frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 
 log = logging.getLogger("email_sorter")
@@ -123,7 +121,6 @@ class Mail:
     def __init__(self, connect):
         self.connect, self.lock = connect, threading.RLock()
         self.box, self.login, self.used = None, None, 0.0
-        self.letters: OrderedDict[int, tuple[reader.Letter, Message]] = OrderedDict()
 
     @contextmanager
     def open(self):
@@ -164,18 +161,6 @@ class Mail:
             finally:
                 self.lock.release()
 
-    def letter(self, box: Mailbox, msgid: int) -> tuple[reader.Letter, Message]:
-        """An email's content, and its details as they were when it was downloaded."""
-        if msgid not in self.letters:
-            found = box.whole(_uid(box, msgid), LARGEST)
-            if not found:
-                raise NotFound("This email is no longer there.")
-            self.letters[msgid] = reader.read(found[1]), parse_message(*found)
-            if len(self.letters) > 10:
-                self.letters.popitem(last=False)
-        self.letters.move_to_end(msgid)
-        return self.letters[msgid]
-
 
 def _uid(box: Mailbox, msgid: int) -> int:
     uid = box.find(msgid)
@@ -200,7 +185,6 @@ class Panel:
     def __init__(self, wake=lambda: None, connect=Mailbox.connect, ask=None):
         self.wake, self.ask = wake, ask
         self.mail = Mail(connect)
-        self.counting = Mail(connect)  # counting takes Gmail seconds, and opening an email should not wait for it
         self.settings = threading.Lock()  # one change to the settings at a time
 
     def state(self):
@@ -279,63 +263,26 @@ class Panel:
         with self.state() as state:
             return statistics(state, cfg.load())
 
-    # reading mail
+    # new mail
 
     def get_mail(self, query) -> dict:
-        start = max(int(query.get("start", "0")), 0)
+        """What is not opened yet, from the days the sorter looks at. The mailbox itself stays where it is."""
         with self.mail.open() as (box, config):
-            uids = self._find(box, config, query)[::-1]
-            shown = uids[start : start + PAGE]
-            found = sorted(box.headlines(shown), key=lambda m: -m.uid)
-        return {"total": len(uids), "emails": [_row(m, config) for m in found]}
-
-    def _find(self, box: Mailbox, config: cfg.Config, query: dict, unread: bool = False) -> list[int]:
-        words = "is:unread" if unread else ""
-        if text := query.get("search", "").strip():
-            return box.search(" ".join(text.split())[:300])
-        if level := query.get("level"):
-            # Hidden mail has left the inbox. For the other levels, mail the user archived is dealt with.
-            return box.with_label(f"Priority/{level}", f"{'' if level in config.hidden else 'in:inbox'} {words}".strip())
-        if kind := query.get("type"):
-            return box.with_label(f"Type/{kind}", words)
-        return box.search(f"in:inbox {words}".strip())
-
-    def get_unread(self, query) -> dict:
-        with self.counting.open() as (box, config):
-            return {
-                "inbox": len(self._find(box, config, {}, unread=True)),
-                "levels": {
-                    level: len(self._find(box, config, {"level": level}, unread=True))
-                    for level in config.categories.importance
-                },
-            }
-
-    def get_letter(self, query) -> dict:
-        msgid = int(query["id"])
-        with self.mail.open() as (box, config):
-            known = msgid in self.mail.letters
-            letter, message = self.mail.letter(box, msgid)
-            if known:  # its labels may have changed since
-                for now in box.meta([_uid(box, msgid)]):
-                    message.labels, message.seen = now.labels, now.seen
-        _, blocked = reader.page(letter, simple=query.get("view") != "original")
-        link = f"https://mail.google.com/mail/?authuser={quote(config.email)}#all/{msgid:x}"
-        return {
-            **_row(message, config),
-            "to": letter.to, "cc": letter.cc, "attachments": letter.attachments, "pictures": blocked,
-            "designed": bool(letter.html), "gmail": link, "can_unsubscribe": bool(message.unsubscribe),
-            "confirmed": message.authenticated or message.sender == config.email.lower(),
-        }  # fmt: skip
-
-    def letter_page(self, query) -> tuple[str, str]:
-        """The email itself, and the policy it has to be shown with."""
-        remote = query.get("pictures") == "1"
-        with self.mail.open() as (box, _):
-            letter, _ = self.mail.letter(box, int(query["id"]))
-        return reader.page(letter, simple=query.get("view") != "original", remote=remote)[0], reader.policy(remote)
+            new = f"is:unread newer_than:{config.run.lookback_days}d"
+            uids = set(box.search(f"in:inbox {new}"))
+            for name in config.hidden:  # mail that has left the inbox is still new
+                kind = "Type" if name in config.categories.types else "Priority"
+                uids.update(box.with_label(f"{kind}/{name}", new))
+            shown = sorted(uids, reverse=True)[:MOST_NEW]
+            emails = [_row(box, m, config) for m in sorted(box.headlines(shown), key=lambda m: -m.uid)]
+        with self.state() as state:
+            for mail in emails:
+                row = state.verdict(int(mail["id"]))
+                mail["summary"] = row["summary"] if row else ""
+        return {"total": len(uids), "days": config.run.lookback_days, "emails": emails}
 
     def post_mail(self, data) -> dict:
-        """Change one email: read or unread, in or out of the inbox, its type and its importance."""
+        """Change one email: read or unread, its type and its importance."""
         msgid = int(data["id"])
         with self.mail.open() as (box, config), self.state() as state:
             uid = _uid(box, msgid)
@@ -343,8 +290,6 @@ class Panel:
                 box.set_seen(uid, data["seen"])
                 if data["seen"]:
                     state.record_opened([msgid], time.time(), timed=True)
-            if isinstance(data.get("inbox"), bool):
-                (box.add_labels if data["inbox"] else box.remove_labels)(uid, [INBOX])
             for key, prefix, names in (
                 ("type", "Type", config.categories.types),
                 ("importance", "Priority", config.categories.importance),
@@ -365,7 +310,7 @@ class Panel:
                 if not state.is_sorted(msgid):
                     state.record_sorted(msgid, message.sender, message.subject, *verdict)
                 state.record_correction(msgid, *verdict)
-        return _row(message, config)
+            return _row(box, message, config)
 
     def get_preview(self, query) -> dict:
         """What sorting would do to the newest emails, without changing anything."""
@@ -374,8 +319,8 @@ class Panel:
             messages = box.messages([m.uid for m in waiting[:PREVIEW]])
         with self.state() as state:  # the AI can take a minute, and other pages may need Gmail meanwhile
             answers = [
-                {**_row(message, config), "type": type_, "importance": importance}
-                for message, type_, importance in classify(
+                {**_row(box, message, config), "type": type_, "importance": importance, "summary": summary}
+                for message, type_, importance, summary in classify(
                     messages, config.ai, config.categories, config.about_me, state.corrections(8), self.ask, state.record_usage
                 )
             ]
@@ -592,7 +537,7 @@ def _log_lines() -> list[str]:
         return file.read().decode("utf-8", "replace").splitlines()[1:][-80:][::-1]
 
 
-def _row(message, config: cfg.Config) -> dict:
+def _row(box: Mailbox, message, config: cfg.Config) -> dict:
     def shown(prefix: str, names) -> str:
         return next((n for n in names if f"{prefix}/{n}" in message.labels), "")
 
@@ -603,7 +548,7 @@ def _row(message, config: cfg.Config) -> dict:
         "subject": message.subject,
         "at": message.at,
         "seen": message.seen,
-        "inbox": INBOX in message.labels,
+        "link": box.web_link(config.email, message),
         "type": shown("Type", config.categories.types),
         "importance": shown("Priority", config.categories.importance),
     }
@@ -637,8 +582,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._let_in(query.get("ticket", ""))
         if not self._is_signed_in():
             return
-        if parts.path == "/letter":
-            return self._answer(lambda: self.server.panel.letter_page(query), page=True)
         self._call("get", parts.path, query)
 
     def do_POST(self) -> None:
@@ -692,7 +635,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.NOT_FOUND, {"error": "Nothing here"})
         self._answer(lambda: question(given))
 
-    def _answer(self, question, page: bool = False) -> None:
+    def _answer(self, question) -> None:
         try:
             answer = question()
         except NotFound as e:
@@ -709,21 +652,18 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             log.exception("The control panel ran into a problem")
             return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Something went wrong. The details are in the log."})
-        if page:
-            text, policy = answer
-            return self._send(HTTPStatus.OK, text.encode("utf-8", "replace"), "text/html; charset=utf-8", policy=policy)
         self._json(HTTPStatus.OK, answer)
 
     def _json(self, status: HTTPStatus, data: dict) -> None:
         # Mail can hold halves of emoji, which cannot be written as UTF-8. ASCII output escapes them.
         self._send(status, json.dumps(data).encode(), "application/json")
 
-    def _send(self, status, body: bytes, kind: str, headers: dict | None = None, policy: str = POLICY) -> None:
+    def _send(self, status, body: bytes, kind: str, headers: dict | None = None) -> None:
         self.send_response(status)
         for name, value in {
             "Content-Type": kind,
             "Content-Length": str(len(body)),
-            "Content-Security-Policy": policy,
+            "Content-Security-Policy": POLICY,
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Cross-Origin-Resource-Policy": "same-origin",
@@ -752,7 +692,6 @@ class Server(ThreadingHTTPServer):
 
     def service_actions(self) -> None:
         self.panel.mail.drop_if_idle()
-        self.panel.counting.drop_if_idle()
 
     def handle_error(self, request, client_address) -> None:
         log.debug("A browser went away", exc_info=True)

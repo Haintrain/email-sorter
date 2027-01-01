@@ -150,7 +150,7 @@ def sort_these(
         senders = {m.sender for m in messages}
         fixes = sorted(fixes, key=lambda c: c["sender"] not in senders)[:FEW_EXAMPLES]  # the same senders first
     counts: Counter = Counter()
-    for message, type_, importance in classify(
+    for message, type_, importance, summary in classify(
         messages, config.ai, categories, config.about_me, fixes[:EXAMPLES], ask, state.record_usage
     ):
         if importance == categories.urgent and message.seen and config.run.read_clears_urgent:
@@ -161,7 +161,7 @@ def sort_these(
             continue
         labels = [f"Type/{type_}", f"Priority/{importance}"]
         box.add_labels(message.uid, labels)
-        state.record_sorted(message.msgid, message.sender, message.subject, type_, importance)
+        state.record_sorted(message.msgid, message.sender, message.subject, type_, importance, summary)
         if should_hide(set(labels), config):
             hide(box, state, message)
     return counts

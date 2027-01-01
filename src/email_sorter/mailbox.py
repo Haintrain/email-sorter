@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import parseaddr
 from html.parser import HTMLParser
+from urllib.parse import quote as quote_url
 
 INBOX = "\\Inbox"
 imaplib._MAXLINE = 10_000_000  # a search over a large inbox answers in one line, past the default limit of 1 MB
@@ -29,6 +30,7 @@ class Meta:
     labels: set[str]
     seen: bool
     at: float = field(default=0.0, kw_only=True)  # when Gmail received it
+    thread: int = field(default=0, kw_only=True)
 
 
 @dataclass
@@ -165,6 +167,7 @@ def parse_message(meta: Meta, raw: bytes) -> Message:
         unsubscribe_post=_header(parsed, "List-Unsubscribe-Post"),
         authenticated=_is_authenticated(parsed),
         at=meta.at,
+        thread=meta.thread,
     )
 
 
@@ -212,6 +215,7 @@ def parse_meta(head: bytes) -> Meta:
         labels=parse_labels(head),
         seen=bool(flags and b"\\Seen" in flags.group(1)),
         at=time.mktime(received) if received else 0.0,
+        thread=number(b"X-GM-THRID"),
     )
 
 
@@ -313,13 +317,13 @@ class Mailbox:
 
     def headlines(self, uids: list[int]) -> list[Message]:
         """What a list of emails shows: who, what and when, without downloading the emails."""
-        items = "UID X-GM-MSGID X-GM-LABELS FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]"
+        items = "UID X-GM-MSGID X-GM-THRID X-GM-LABELS FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]"
         return [parse_message(parse_meta(head), raw) for head, raw in self._fetch(uids, items, 200)]
 
-    def whole(self, uid: int, limit: int) -> tuple[Meta, bytes] | None:
-        """One email as it was sent, up to a number of bytes."""
-        items = f"UID X-GM-MSGID X-GM-LABELS FLAGS INTERNALDATE BODY.PEEK[]<0.{limit}>"
-        return next(((parse_meta(head), raw) for head, raw in self._fetch([uid], items, 1)), None)
+    @staticmethod
+    def web_link(address: str, message: Meta) -> str:
+        """Where this email opens in the provider's own website."""
+        return f"https://mail.google.com/mail/?authuser={quote_url(address)}#all/{message.thread:x}"
 
     def set_seen(self, uid: int, seen: bool) -> None:
         self._ok(self.conn.uid("STORE", str(uid), "+FLAGS" if seen else "-FLAGS", "(\\Seen)"))
