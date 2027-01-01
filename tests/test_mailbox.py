@@ -1,4 +1,8 @@
-from email_sorter.mailbox import Mailbox, Meta, clean, group_fetch, parse_labels, parse_message, parse_meta, quote
+import pytest
+
+from email_sorter.mailbox import (
+    Mailbox, Meta, clean, decode_label, encode_label, group_fetch, parse_labels, parse_message, parse_meta, quote,
+)  # fmt: skip
 
 HEAD = rb'7 (UID 42 X-GM-MSGID 1885704916203636117 X-GM-LABELS ("\\Inbox" "Type/Jobs" "Priority/2 Worth reading" Payslips) FLAGS (\Seen) BODY[]<0> {5}'
 
@@ -86,3 +90,13 @@ def test_archive_labels_before_leaving_the_inbox_and_undo_reverses_it():
         ("STORE", "3,9", "+X-GM-LABELS.SILENT", "(\\Inbox)"),
         ("STORE", "3,9", "-X-GM-LABELS.SILENT", '("Old mail")'),
     ]
+
+
+@pytest.mark.parametrize(
+    "name, wire",
+    [("Priority/1 Act now", "Priority/1 Act now"), ("Type/Q & A", "Type/Q &- A"), ("Type/Café", "Type/Caf&AOk-"),
+     ("Type/仕事", "Type/&TtVOiw-"), ("Type/🎮 a-b", "Type/&2Dzfrg- a-b")],
+)  # fmt: skip
+def test_any_label_name_survives_the_trip(name, wire):
+    assert encode_label(name) == wire and decode_label(wire) == name
+    assert name in parse_labels(f'1 (X-GM-LABELS ("{wire}") UID 5)'.encode())

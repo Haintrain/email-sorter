@@ -7,8 +7,8 @@ import time
 from collections import Counter
 
 from . import state as st
-from .classify import IMPORTANCE, TYPES, classify
-from .config import Config
+from .classify import classify
+from .config import Categories, Config
 from .mailbox import INBOX, Mailbox, Meta
 from .state import State
 from .unsubscribe import count_senders, evidence_of_use, is_unread_sender, unsubscribe
@@ -18,9 +18,6 @@ log = logging.getLogger("email_sorter")
 SUGGESTED = "Unsubscribe/1 Suggested"
 DO_IT = "Unsubscribe/2 Do it"
 NEVER = "Unsubscribe/3 Never"
-URGENT = "1 Act now"
-READ = "2 Worth reading"
-NOISE = "4 Noise"
 
 ARCHIVED = "Archived by Email Sorter"
 
@@ -29,7 +26,7 @@ ARCHIVE_BATCH = 500
 RECENT = 20  # how many of a sender's emails to look through for an unsubscribe header
 RECHECK_DAYS = 30  # look again at a sender that was in use
 
-ALL_LABELS = [f"Type/{t}" for t in TYPES] + [f"Priority/{i}" for i in IMPORTANCE] + [SUGGESTED, DO_IT, NEVER]
+EXAMPLES = 30  # how many of the latest corrections to show the AI
 
 
 def is_due(state: State, hours: float, now: float | None = None) -> bool:
@@ -37,47 +34,50 @@ def is_due(state: State, hours: float, now: float | None = None) -> bool:
     return last is None or (now or time.time()) - float(last) >= hours * 3600
 
 
-def labels_to_verdict(labels: set[str]) -> tuple[str, str] | None:
+def labels_to_verdict(labels: set[str], categories: Categories) -> tuple[str, str] | None:
     """The type and importance shown in Gmail, if there is exactly one of each."""
-    types = [t for t in TYPES if f"Type/{t}" in labels]
-    levels = [i for i in IMPORTANCE if f"Priority/{i}" in labels]
+    types = [t for t in categories.types if f"Type/{t}" in labels]
+    levels = [i for i in categories.importance if f"Priority/{i}" in labels]
     return (types[0], levels[0]) if len(types) == len(levels) == 1 else None
 
 
-def learn(metas: list[Meta], state: State) -> int:
+def learn(metas: list[Meta], state: State, categories: Categories) -> int:
     learned = 0
     for meta in metas:
         row = state.verdict(meta.msgid)
-        shown = labels_to_verdict(meta.labels)
+        shown = labels_to_verdict(meta.labels, categories)
         if row and shown and shown != (row["type"], row["importance"]):
-            state.record_correction(meta.msgid, *shown)
-            learned += 1
+            if row["type"] in categories.types and row["importance"] in categories.importance:
+                state.record_correction(meta.msgid, *shown)
+                learned += 1
+            else:  # the old name is gone from the settings, so this is a renamed label, not a correction
+                state.record_sorted(meta.msgid, row["sender"], row["subject"], *shown)
     return learned
 
 
-def clear_read_urgent(box: Mailbox, state: State) -> int:
+def clear_read_urgent(box: Mailbox, state: State, categories: Categories) -> int:
     """Move urgent mail that has been read down a level, unless the user marked it urgent themselves."""
     cleared = 0
-    for meta in box.meta(box.search(f'label:"Priority/{URGENT}" is:read')):
+    for meta in box.meta(box.read_with_label(f"Priority/{categories.urgent}")):
         row = state.verdict(meta.msgid)
-        if not row or row["importance"] != URGENT or state.set_by_user(meta.msgid):
+        if not row or row["importance"] != categories.urgent or state.set_by_user(meta.msgid):
             continue
-        box.add_labels(meta.uid, [f"Priority/{READ}"])
-        box.remove_labels(meta.uid, [f"Priority/{URGENT}"])
-        state.record_sorted(meta.msgid, row["sender"], row["subject"], row["type"], READ)
+        box.add_labels(meta.uid, [f"Priority/{categories.read}"])
+        box.remove_labels(meta.uid, [f"Priority/{categories.urgent}"])
+        state.record_sorted(meta.msgid, row["sender"], row["subject"], row["type"], categories.read)
         cleared += 1
     return cleared
 
 
 def tidy(box: Mailbox, state: State, config: Config) -> None:
-    """The part of a run that needs no Claude, so it can happen at every start of the scheduled task."""
-    learned = learn(box.meta(box.search(f"newer_than:{config.run.lookback_days}d")), state)
+    """The part of a run that needs no AI, so it can happen at every start of the scheduled task."""
+    learned = learn(box.meta(box.search(f"newer_than:{config.run.lookback_days}d")), state, config.categories)
     if learned:
         log.info("Learned from %d label changes you made", learned)
     if config.run.read_clears_urgent:
-        cleared = clear_read_urgent(box, state)
+        cleared = clear_read_urgent(box, state, config.categories)
         if cleared:
-            log.info("%d emails you have read are no longer %r", cleared, URGENT)
+            log.info("%d emails you have read are no longer %r", cleared, config.categories.urgent)
 
 
 def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = False, ask=None) -> Counter:
@@ -86,17 +86,21 @@ def sort_mail(box: Mailbox, state: State, config: Config, *, dry_run: bool = Fal
     messages = box.messages(sorted(new, reverse=True)[: config.run.max_emails])
     log.info("%d new emails, sorting %d", len(new), len(messages))
 
+    categories = config.categories
+    fixes = [c for c in state.corrections() if c["type"] in categories.types and c["importance"] in categories.importance]
     counts: Counter = Counter()
-    for message, type_, importance in classify(messages, config.ai, config.about_me, state.corrections(), ask):
-        if importance == URGENT and message.seen and config.run.read_clears_urgent:
-            importance = READ
+    for message, type_, importance in classify(
+        messages, config.ai, categories, config.about_me, fixes[:EXAMPLES], ask
+    ):
+        if importance == categories.urgent and message.seen and config.run.read_clears_urgent:
+            importance = categories.read
         counts[importance] += 1
         if dry_run:
             log.info("%-15s %-11s %s | %s", importance, type_, message.sender, message.subject)
             continue
         box.add_labels(message.uid, [f"Type/{type_}", f"Priority/{importance}"])
         state.record_sorted(message.msgid, message.sender, message.subject, type_, importance)
-        if config.run.archive_noise and importance == NOISE:
+        if config.run.archive_noise and importance == categories.noise:
             box.remove_labels(message.uid, [INBOX])
     return counts
 
@@ -195,7 +199,7 @@ def run(box: Mailbox, state: State, config: Config, password: str, *, dry_run: b
     if dry_run:
         sort_mail(box, state, config, dry_run=True, ask=ask)
         return
-    box.create_labels(ALL_LABELS)
+    box.create_labels([*config.categories.labels, SUGGESTED, DO_IT, NEVER])
     if config.unsubscribe.mode != "off":
         apply_choices(box, state, config, password)
     tidy(box, state, config)

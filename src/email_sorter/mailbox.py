@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import binascii
 import email
 import email.policy
 import imaplib
@@ -53,6 +54,27 @@ class SenderLine:
 
 def quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def encode_label(name: str) -> str:
+    """IMAP's own encoding for folder names (RFC 3501, 5.1.3). Plain names come out unchanged, & becomes &-."""
+
+    def encode(match: re.Match) -> str:
+        data = binascii.b2a_base64(match.group().encode("utf-16-be"), newline=False).decode()
+        return "&" + data.rstrip("=").replace("/", ",") + "-"
+
+    return re.sub(r"[^\x20-\x7e]+", encode, name.replace("&", "&-"))
+
+
+def decode_label(name: str) -> str:
+    def decode(match: re.Match) -> str:
+        data = match.group(1).replace(",", "/")
+        try:
+            return binascii.a2b_base64(data + "=" * (-len(data) % 4)).decode("utf-16-be") if data else "&"
+        except ValueError:
+            return match.group()
+
+    return re.sub(r"&([^-]*)-", decode, name)
 
 
 # --- parsing -----------------------------------------------------------------------------------
@@ -166,9 +188,9 @@ def parse_labels(head: bytes) -> set[str]:
         if match.group(3):
             break
         if match.group(1) is not None:
-            labels.add(re.sub(r"\\(.)", r"\1", match.group(1)))
+            labels.add(decode_label(re.sub(r"\\(.)", r"\1", match.group(1))))
         else:
-            labels.add(match.group(2))
+            labels.add(decode_label(match.group(2)))
     return labels
 
 
@@ -244,6 +266,10 @@ class Mailbox:
         data = self._ok(self.conn.uid("SEARCH", "X-GM-RAW", quote(query)))
         return [int(uid) for uid in (data[0] or b"").split()]
 
+    def read_with_label(self, name: str) -> list[int]:
+        data = self._ok(self.conn.uid("SEARCH", "SEEN", "X-GM-LABELS", quote(encode_label(name))))
+        return [int(uid) for uid in (data[0] or b"").split()]
+
     def _fetch(self, uids: list[int], items: str, chunk: int) -> list[tuple[bytes, bytes]]:
         records = []
         for part in _chunks(uids, chunk):
@@ -271,23 +297,23 @@ class Mailbox:
 
     def create_labels(self, names: list[str]) -> None:
         for name in names:
-            status, data = self.conn.create(quote(name))
+            status, data = self.conn.create(quote(encode_label(name)))
             if status != "OK" and b"exists" not in (data[0] or b"").lower():
                 raise MailError(f"Could not create the label {name!r}: {data!r}")
 
     def add_labels(self, uid: int, names: list[str]) -> None:
-        self._ok(self.conn.uid("STORE", str(uid), "+X-GM-LABELS", "(" + " ".join(map(quote, names)) + ")"))
+        self._ok(self.conn.uid("STORE", str(uid), "+X-GM-LABELS", "(" + " ".join(quote(encode_label(n)) for n in names) + ")"))
 
     def archive(self, uids: list[int], label: str, *, undo: bool = False) -> None:
         """Move emails out of the inbox and mark them with a label, or the reverse."""
         in_, out = ("-", "+") if undo else ("+", "-")
         # Whichever step comes second is what the search looks at, so an interrupted run can simply be repeated.
-        steps = [(in_, f"({quote(label)})"), (out, f"({INBOX})")]
+        steps = [(in_, f"({quote(encode_label(label))})"), (out, f"({INBOX})")]
         ids = ",".join(map(str, uids))
         for sign, labels in reversed(steps) if undo else steps:
             self._ok(self.conn.uid("STORE", ids, f"{sign}X-GM-LABELS.SILENT", labels))
 
     def remove_labels(self, uid: int, names: list[str]) -> None:
         # System labels such as \Inbox are written bare, user labels are quoted.
-        listed = " ".join(n if n.startswith("\\") else quote(n) for n in names)
+        listed = " ".join(n if n.startswith("\\") else quote(encode_label(n)) for n in names)
         self._ok(self.conn.uid("STORE", str(uid), "-X-GM-LABELS", f"({listed})"))

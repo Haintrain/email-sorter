@@ -2,14 +2,44 @@
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import keyring
+import keyring.errors
 
 SERVICE = "email-sorter"
+ANTHROPIC_URL = "https://api.anthropic.com"
+BACKENDS = ("auto", "claude-code", "codex", "api", "endpoint", "ollama")
+
+# The defaults. [types] and [importance] in config.toml replace them.
+TYPES = {
+    "Personal": "written by a real person to the user",
+    "Jobs": "job alerts, applications, recruiters, interviews",
+    "Money": "bills, payments, bank, tax, payslips",
+    "Orders": "purchases, deliveries, bookings, travel",
+    "Accounts": "sign-ins, security alerts, verification, changes to an account",
+    "Social": "social networks, forums, communities, games",
+    "Creators": "posts and updates from content creators the user follows or supports, on Patreon or any similar "
+    "site. Normally the second level of importance. Receipts and marketing from the site itself are not Creators",
+    "Newsletters": "articles and digests the user subscribed to",
+    "Promotions": "sales, offers, marketing",
+    "Other": "none of the above",
+}
+
+IMPORTANCE = {
+    "1 Act now": "needs the user to do something, or would cost them if missed: a deadline, a bill due, "
+    "a person waiting for an answer, an interview, a security alert about something unexpected",
+    "2 Worth reading": "useful to know, nothing to do: a confirmation, a delivery update, a reply for information",
+    "3 Low": "routine or automated, fine to skim or skip",
+    "4 Noise": "marketing and bulk mail the user would not miss",
+}
 
 
 def data_dir() -> Path:
@@ -36,7 +66,8 @@ class RunConfig:
 @dataclass
 class AIConfig:
     backend: str = "auto"
-    model: str = "claude-opus-5-6"
+    model: str = ""
+    base_url: str = ""
     batch_size: int = 25
 
 
@@ -51,11 +82,41 @@ class UnsubscribeConfig:
 
 
 @dataclass
+class Categories:
+    """What an email can be. The order of importance matters: most important first, noise last."""
+
+    types: dict[str, str] = field(default_factory=lambda: dict(TYPES))
+    importance: dict[str, str] = field(default_factory=lambda: dict(IMPORTANCE))
+
+    @property
+    def urgent(self) -> str:
+        return list(self.importance)[0]
+
+    @property
+    def read(self) -> str:
+        """Where urgent mail goes once it has been read."""
+        return list(self.importance)[1]
+
+    @property
+    def low(self) -> str:
+        return list(self.importance)[-2]
+
+    @property
+    def noise(self) -> str:
+        return list(self.importance)[-1]
+
+    @property
+    def labels(self) -> list[str]:
+        return [f"Type/{t}" for t in self.types] + [f"Priority/{i}" for i in self.importance]
+
+
+@dataclass
 class Config:
     email: str
     about_me: str = ""
     run: RunConfig = field(default_factory=RunConfig)
     ai: AIConfig = field(default_factory=AIConfig)
+    categories: Categories = field(default_factory=Categories)
     unsubscribe: UnsubscribeConfig = field(default_factory=UnsubscribeConfig)
 
 
@@ -71,6 +132,67 @@ def _section(cls, data: dict, name: str):
     return cls(**data)
 
 
+def _names(table, section: str, least: int, most: int) -> dict[str, str]:
+    """A table of names and meanings. Every name becomes a Gmail label, so it has to work as one."""
+    if not isinstance(table, dict) or not least <= len(table) <= most:
+        raise ConfigError(f"[{section}] needs {least} to {most} lines, each like: \"Name\" = \"what it means\"")
+    seen = set()
+    for name, meaning in table.items():
+        if not isinstance(meaning, str):
+            raise ConfigError(f"[{section}] {name!r} needs its meaning in quotes")
+        if not all(part and part == part.strip() for part in name.split("/")) or re.search(r'[\x00-\x1f"\\]', name):
+            raise ConfigError(f"[{section}] {name!r} cannot be used as a Gmail label")
+        if name.lower() in seen:
+            raise ConfigError(f"[{section}] has {name!r} twice. Gmail does not tell capitals apart")
+        seen.add(name.lower())
+    return table
+
+
+def is_local(url: str) -> bool:
+    """On this PC or the home network."""
+    host = urlsplit(url).hostname or ""
+    try:
+        address = ipaddress.ip_address(host)
+        return address.is_private or address.is_loopback
+    except ValueError:
+        return host == "localhost" or host.endswith((".local", ".localhost"))
+
+
+def clean_url(url: str) -> str:
+    """Accepts the address with or without the last part, as providers write it both ways."""
+    url = url.strip().rstrip("/").removesuffix("/chat/completions")
+    try:
+        parts = urlsplit(url)
+        valid = parts.scheme in ("http", "https") and parts.hostname and not parts.query and not parts.fragment
+        _ = parts.port
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ConfigError("ai.base_url must be a web address, such as https://api.openai.com/v1")
+    if "@" in parts.netloc:
+        raise ConfigError("Do not put a key or password in ai.base_url. Save a key with: email-sorter ai")
+    if parts.scheme == "http" and not is_local(url):
+        raise ConfigError("ai.base_url must start with https://, or your emails could be read on the way")
+    return url
+
+
+def _ai(data: dict) -> AIConfig:
+    ai = _section(AIConfig, data, "ai")
+    if ai.backend not in BACKENDS:
+        raise ConfigError(f"ai.backend must be one of: {', '.join(BACKENDS)}")
+    if ai.base_url:
+        if ai.backend not in ("endpoint", "ollama"):
+            raise ConfigError('ai.base_url only works with backend = "endpoint" or "ollama"')
+        ai.base_url = clean_url(ai.base_url)
+    elif ai.backend == "endpoint":
+        raise ConfigError('ai.backend = "endpoint" needs a base_url. The easy way is: email-sorter ai')
+    if ai.backend in ("endpoint", "ollama") and not ai.model:
+        raise ConfigError(f'ai.backend = "{ai.backend}" needs a model. The easy way is: email-sorter ai')
+    if type(ai.batch_size) is not int or ai.batch_size < 1:
+        raise ConfigError("ai.batch_size must be 1 or more")
+    return ai
+
+
 def parse(text: str) -> Config:
     try:
         raw = tomllib.loads(text)
@@ -82,13 +204,15 @@ def parse(text: str) -> Config:
         email=raw["email"],
         about_me=raw.get("about_me", ""),
         run=_section(RunConfig, raw.get("run", {}), "run"),
-        ai=_section(AIConfig, raw.get("ai", {}), "ai"),
+        ai=_ai(raw.get("ai", {})),
+        categories=Categories(
+            types=_names(raw.get("types", dict(TYPES)), "types", 2, 50),
+            importance=_names(raw.get("importance", dict(IMPORTANCE)), "importance", 3, 9),
+        ),
         unsubscribe=_section(UnsubscribeConfig, raw.get("unsubscribe", {}), "unsubscribe"),
     )
     if config.unsubscribe.mode not in ("review", "auto", "off"):
         raise ConfigError('unsubscribe.mode must be "review", "auto" or "off"')
-    if config.ai.backend not in ("auto", "claude-code", "api"):
-        raise ConfigError('ai.backend must be "auto", "claude-code" or "api"')
     return config
 
 
@@ -106,11 +230,55 @@ def add_preference(text: str) -> None:
         file.write(" ".join(text.split()) + "\n")
 
 
-def load() -> Config:
-    path = data_dir() / "config.toml"
+def settings_file() -> Path:
+    return data_dir() / "config.toml"
+
+
+def toml(value: str | int) -> str:
+    """A JSON string is also a valid TOML string, as long as emoji are left as they are."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def with_ai(text: str, ai: AIConfig) -> str:
+    """The settings with a new [ai] section. Everything else in the file, comments too, stays as it was."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if re.match(r"\s*\[\s*ai\s*\]", line)), None)
+    if start is None:
+        lines += ["", "[ai]"]
+        start = len(lines) - 1
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    section = [line for line in lines[start + 1 : end] if not re.match(r"\s*(backend|model|base_url|batch_size)\s*=", line)]
+    values = [f"{f.name} = {toml(getattr(ai, f.name))}" for f in fields(ai)]
+    new = "\n".join([*lines[: start + 1], *values, *section, *lines[end:]]) + "\n"
+    expected = parse(text)
+    expected.ai = ai
+    if parse(new) != expected:
+        raise ConfigError("Could not change config.toml safely. Edit its [ai] section by hand")
+    return new
+
+
+def with_categories(text: str) -> str:
+    """The settings with the lists of types and importance written out, ready to edit."""
+    raw, config = tomllib.loads(text), parse(text)
+    for name, note, table in (
+        ("types", "What an email can be. Change, add or remove lines.", config.categories.types),
+        ("importance", "Most important first, noise last. Gmail sorts labels by name, hence the numbers.", config.categories.importance),
+    ):  # fmt: skip
+        if name not in raw:
+            text = f"{text.rstrip()}\n\n# {note}\n[{name}]\n"
+            text += "".join(f"{toml(k)} = {toml(v)}\n" for k, v in table.items())
+    return text
+
+
+def read_settings() -> str:
+    path = settings_file()
     if not path.exists():
         raise ConfigError(f"No settings yet. Run: email-sorter setup  (expected {path})")
-    config = parse(path.read_text(encoding="utf-8"))
+    return path.read_text(encoding="utf-8-sig")  # some Windows editors put a mark in front
+
+
+def load() -> Config:
+    config = parse(read_settings())
     config.about_me = f"{config.about_me}\n{preferences()}".strip()
     return config
 
@@ -124,3 +292,21 @@ def get_password(email: str) -> str:
 
 def set_password(email: str, password: str) -> None:
     keyring.set_password(SERVICE, email, password.replace(" ", ""))
+
+
+def _key_name(url: str) -> str:
+    """A key belongs to one server, so changing the address never sends it somewhere else."""
+    parts = urlsplit(url)
+    return f"ai:{parts.scheme}://{parts.netloc.lower()}"
+
+
+def ai_key(url: str) -> str | None:
+    """The saved key for this server. Local servers usually have none."""
+    try:
+        return os.environ.get("EMAIL_SORTER_API_KEY") or keyring.get_password(SERVICE, _key_name(url))
+    except keyring.errors.KeyringError:
+        return None
+
+
+def set_ai_key(url: str, key: str) -> None:
+    keyring.set_password(SERVICE, _key_name(url), key)

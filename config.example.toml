@@ -2,7 +2,7 @@
 
 email = "you@gmail.com"
 
-# Tell Claude what matters to you, in your own words. It uses this to judge importance.
+# Tell the AI what matters to you, in your own words. It uses this to judge importance.
 about_me = ""
 
 [run]
@@ -12,10 +12,13 @@ max_emails = 200              # most emails to sort in one run, newest first
 archive_noise = false         # true also moves "4 Noise" mail out of the inbox
 read_clears_urgent = true     # "1 Act now" becomes "2 Worth reading" once you have read the email
 
-[ai]
-backend = "auto"              # "claude-code" (your Claude plan), "api" (API key), or "auto"
-model = "claude-opus-5-6"
-batch_size = 25
+[ai]                          # `email-sorter ai` fills this in for you
+backend = "auto"              # "claude-code" (Claude plan), "codex" (ChatGPT plan), "api" (Claude API key),
+                              # "endpoint" (any OpenAI-compatible server, online or on this PC), "ollama", or
+                              # "auto": Claude Code if it is installed, otherwise the Claude API
+model = ""                    # empty means claude-sonnet-5-6 for Claude, or the usual one for ChatGPT
+base_url = ""                 # for "endpoint", such as "https://api.openai.com/v1". Never put a key in this file
+batch_size = 25               # emails per question; 5 suits small local models
 
 [unsubscribe]
 mode = "review"               # "review" suggests and waits for you, "auto" unsubscribes by itself, "off"
@@ -24,3 +27,25 @@ active_days = 30              # ignore senders that have not written for this lo
 min_emails = 5                # ignore senders that write less often than this in the window
 max_read_rate = 0.10          # suggest only if you opened at most this share
 max_senders_per_run = 25      # how many senders to check in one run
+
+# These two lists become your Gmail labels: change, add or remove lines. The text after = tells the AI what belongs there.
+
+[types]
+"Personal" = "written by a real person to the user"
+"Jobs" = "job alerts, applications, recruiters, interviews"
+"Money" = "bills, payments, bank, tax, payslips"
+"Orders" = "purchases, deliveries, bookings, travel"
+"Accounts" = "sign-ins, security alerts, verification, changes to an account"
+"Social" = "social networks, forums, communities, games"
+"Creators" = "posts and updates from content creators the user follows or supports, on Patreon or any similar site. Normally the second level of importance. Receipts and marketing from the site itself are not Creators"
+"Newsletters" = "articles and digests the user subscribed to"
+"Promotions" = "sales, offers, marketing"
+"Other" = "none of the above"
+
+# Most important first. Mail you have read moves from the first line to the second, and archive_noise acts on the last.
+# Gmail sorts labels by name, which is why these start with a number.
+[importance]
+"1 Act now" = "needs the user to do something, or would cost them if missed: a deadline, a bill due, a person waiting for an answer, an interview, a security alert about something unexpected"
+"2 Worth reading" = "useful to know, nothing to do: a confirmation, a delivery update, a reply for information"
+"3 Low" = "routine or automated, fine to skim or skip"
+"4 Noise" = "marketing and bulk mail the user would not miss"

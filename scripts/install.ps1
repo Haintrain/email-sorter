@@ -27,12 +27,12 @@ Invoke-Checked $Python @("-m", "pip", "install", "--quiet", "--editable", $Repo)
 Invoke-Checked $Python @("-m", "email_sorter", "setup")
 
 $ErrorActionPreference = "Continue"  # Windows PowerShell treats any stderr text as an error
-& $Python -c "from email_sorter.classify import pick_backend; from email_sorter.config import AIConfig; pick_backend(AIConfig())" 2>&1 | Out-Null
+& $Python -c "from email_sorter import ai, config; ai.connect(config.load().ai)" 2>&1 | Out-Null
 $ErrorActionPreference = "Stop"
 if ($LASTEXITCODE -ne 0) {
-    Write-Warning "The Claude Code command line was not found (the Claude desktop app is not enough). Install it and sign in:"
-    Write-Host '  irm https://claude.ai/install.ps1 | iex'
-    Write-Host '  & "$env:USERPROFILE\.local\bin\claude.exe" auth login'
+    Write-Host "Choose which AI sorts your email:"
+    & $Python -m email_sorter ai
+    if ($LASTEXITCODE -ne 0) { Write-Warning "No AI is set up yet, so nothing will be sorted. Run: .\.venv\Scripts\email-sorter ai" }
 }
 
 # Starts a few minutes after sign-in and again every 4 hours while the PC is on.
