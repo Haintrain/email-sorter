@@ -310,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if stream:  # Windows cannot write every emoji to a file or an old console: show a ? instead of failing
             stream.reconfigure(errors="replace")
-    parser = argparse.ArgumentParser(prog="email-sorter", description="Sorts Gmail with an AI of your choice.")
+    parser = argparse.ArgumentParser(prog="email-sorter", description="Sorts Gmail by type and importance with an AI of your choice, and helps you unsubscribe.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("open", help="open the control panel, and start the app if needed").set_defaults(func=cmd_open)
     commands.add_parser("app", help="stay running: sort mail and serve the control panel").set_defaults(func=cmd_app)
