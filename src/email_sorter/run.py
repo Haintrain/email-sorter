@@ -10,7 +10,7 @@ from collections import Counter
 from . import layer
 from . import state as st
 from .classify import classify
-from .config import Categories, Config, ConfigError
+from .config import DAILY_HOURS, Categories, Config, ConfigError
 from .contract import INBOX, AIError, AIRefused, MailBox, Meta, Query, SenderLine
 from .state import State
 from .unsubscribe import count_senders, evidence_of_use, is_unread_sender, unsubscribe
@@ -39,6 +39,16 @@ FEW_EXAMPLES = 8  # only this many are shown
 def is_due(state: State, hours: float, now: float | None = None) -> bool:
     last = state.get_meta("last_success")
     return last is None or (now or time.time()) - float(last) >= hours * 3600
+
+
+def over_limit(state: State, config: Config) -> bool:
+    return bool(config.watch.daily_tokens) and state.usage(1)[1] >= config.watch.daily_tokens
+
+
+def full_run_due(state: State, config: Config) -> bool:
+    """Past the daily token limit, only the daily run goes ahead, however often the settings ask for a full run."""
+    hours = config.run.min_hours_between_runs
+    return is_due(state, max(hours, DAILY_HOURS) if over_limit(state, config) else hours)
 
 
 def labels_to_verdict(labels: set[str], categories: Categories) -> tuple[str, str] | None:

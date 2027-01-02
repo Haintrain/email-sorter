@@ -11,17 +11,13 @@ from . import config as cfg
 from . import layer
 from .config import Config
 from .contract import AIRefused, MailBox, MailRefused
-from .run import is_due, note_refusal, run, scan, sort_these, tidy, unhide, unsorted, watch_opens
+from .run import full_run_due, note_refusal, over_limit, run, scan, sort_these, tidy, unhide, unsorted, watch_opens
 from .state import State
 
 TIDY_EVERY = 15 * 60  # seconds between checks for label changes and read mail, which use no AI
 LONGEST_PAUSE = 3600  # seconds between tries while something is wrong
 
 log = logging.getLogger("email_sorter")
-
-
-def over_limit(state: State, config: Config) -> bool:
-    return bool(config.watch.daily_tokens) and state.usage(1)[1] >= config.watch.daily_tokens
 
 
 def sort_arrivals(box: MailBox, state: State, config: Config, tried: set[int], ask=None) -> bool:
@@ -86,10 +82,10 @@ def stay(box: MailBox, state: State, address: str, tried: set[int], working, pau
             unhide(box, state, config)
         if state.take("tidy"):
             next_tidy = 0.0
-        asked, paused = state.take("sort"), state.get_meta("paused") == "1"
+        asked, paused = state.take("sort"), state.is_paused()
         if asked:
             state.set_meta("ai_refused", "")  # the user wants it tried again
-        if asked or (not paused and is_due(state, config.run.min_hours_between_runs)):
+        if asked or (not paused and full_run_due(state, config)):
             with busy(state, "Sorting your mail"):
                 run(box, state, config, ask=ask)
             more, next_tidy = False, time.time() + TIDY_EVERY

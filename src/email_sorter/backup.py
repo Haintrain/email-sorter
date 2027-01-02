@@ -69,7 +69,7 @@ def restore(data: bytes) -> Path:
         for name, path in new.items():
             (folder / name).write_bytes(path.read_bytes())
     with closing(st.State(folder / MEMORY)) as state:
-        state.set_meta("paused", "1")
+        state.set_paused(True)
         for key in ("busy", "last_error", "ai_refused", "mail_refused"):
             state.set_meta(key, "")
     return kept

@@ -60,6 +60,7 @@ Both files are ignored by git. After changing `config.toml`, run `docker compose
 
 ```
 docker compose exec email-sorter email-sorter status
+docker compose exec email-sorter email-sorter pause        # and resume
 docker compose exec email-sorter email-sorter ai --test
 docker compose exec email-sorter email-sorter tell "Mail from my landlord is 1 Act now"
 ```
@@ -72,7 +73,7 @@ variables above, and attach a disk at `/data`.
 To keep what the app learned on your PC, run **Uninstall** there and copy `state.db` and `preferences.txt` from
 its [data folder](../README.md#change-the-data-folder-or-the-port) to `/data`. Without them it starts fresh, but leaves mail that already has labels alone.
 
-If sorting is paused on the PC, press *Resume* before you uninstall. The pause is saved in `state.db`, and a server has no button to end it.
+If sorting was paused on the PC, it is paused on the server too, because that is saved in `state.db`. Run `email-sorter resume` there.
 
 ## On a schedule instead
 
@@ -82,9 +83,10 @@ folder in `EMAIL_SORTER_HOME`.
 
 - **When a full run is due,** it sorts what is new and stops. Otherwise it only connects to Gmail to learn from labels you changed and
   tidy mail you have read, which uses no AI. So the host can wake it every hour.
-- **To sort more often,** lower `min_hours_between_runs`. `daily_tokens` does not limit `run`, but `max_emails` does.
-- **Without a disk** it does not know when it last ran, so every start is a full run. It also forgets a refused
-  sign-in and would try it again each time, so give it a disk if it runs often.
+- **To sort more often,** lower `min_hours_between_runs`. Once `daily_tokens` is used up, only one run a day goes ahead.
+- **While paused** with `email-sorter pause`, it stops straight away. `run --force` still sorts once.
+- **Without a disk** it does not know when it last ran, so every start is a full run. It also forgets a pause and a refused
+  sign-in, and would sign in again each time, so give it a disk if it runs often.
 - **If Gmail refuses the sign-in,** it does not try again by itself. Correct the password, then run `email-sorter run --force` once.
 
 ## What changes for your privacy

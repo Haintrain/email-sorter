@@ -155,7 +155,7 @@ to change it to once a day only.
 | On arrival, one email at a time | 1,750 |
 
 Measured with Claude Sonnet through Claude Code. *Activity* shows what you really use. *Settings* has the
-most to use in 24 hours (100,000 to begin with). After that, new mail waits for the daily run. A higher `every_minutes` sorts
+most to use in 24 hours (100,000 to begin with). After that, new mail waits for the daily run, which always goes ahead. A higher `every_minutes` sorts
 more emails per question, which costs less.
 
 To have mail sorted while your PC is off, [run it on a server](docs/HOSTING.md). It works with any of the AIs below except
@@ -168,14 +168,15 @@ last ran.
 
 | What runs | Default time | Set up in | Change, pause or remove it | Last run or problem |
 |---|---|---|---|---|
-| **Daily full run:** sorts everything new, learns from labels you changed, and suggests senders to unsubscribe from | 20 hours after the last one finished, so about once a day. A missed or failed run is caught up | The app, as `min_hours_between_runs` under `[run]` | Change it with the [command](#commands) `email-sorter edit`. *Pause* in the control panel stops it until you press *Resume* | *Activity* in the control panel, or `email-sorter status` |
+| **Daily full run:** sorts everything new, learns from labels you changed, and suggests senders to unsubscribe from | 20 hours after the last one finished, so about once a day. A missed or failed run is caught up | The app, as `min_hours_between_runs` under `[run]` | Change it with the [command](#commands) `email-sorter edit`. *Pause* in the control panel, or `email-sorter pause`, stops it until you press *Resume* or use `email-sorter resume` | *Activity* in the control panel, or `email-sorter status` |
 | **Sorting as mail arrives** | On. Looks for new mail about every minute | The app, as `on_arrival` and `every_minutes` under `[watch]` | *Settings* in the control panel turns it on or off. Change the minutes with `email-sorter edit`. *Pause* stops it too | The same |
 | **Starting the app on Windows,** which does nothing if it is already running | A minute after you sign in, then every hour | Windows Task Scheduler, as `Email Sorter`, made by **Install** | Leave it as it is, and use *Pause* to stop sorting. **Uninstall** removes it | `email-sorter.log` in the [data folder](#change-the-data-folder-or-the-port) |
-| **On a server, all the time,** instead of on a PC | The same as the first two rows | The container, with the command `email-sorter watch`. [How to set it up](docs/HOSTING.md) | Change `config.toml` and restart the container. Stop the container to pause it, and delete it to remove it | `email-sorter status` in the container, or the host's log |
-| **On a server, on a schedule,** instead of on a PC | You choose, such as every hour | The host's own schedule, with the command `email-sorter run`. [How to set it up](docs/HOSTING.md#on-a-schedule-instead) | Change, pause or remove it at the host. *Pause* in the control panel does not stop `email-sorter run` | The same |
+| **On a server, all the time,** instead of on a PC | The same as the first two rows | The container, with the command `email-sorter watch`. [How to set it up](docs/HOSTING.md) | Change `config.toml` and restart the container. Pause it with `email-sorter pause` in the container. Delete the container to remove it | `email-sorter status` in the container, or the host's log |
+| **On a server, on a schedule,** instead of on a PC | You choose, such as every hour | The host's own schedule, with the command `email-sorter run`. [How to set it up](docs/HOSTING.md#on-a-schedule-instead) | Change or remove it at the host. Pause it there, or with `email-sorter pause` | The same |
 
 - **Installing again or updating** keeps your settings and the pause. It makes the Windows task again, so a change made in Task Scheduler is lost.
-- **While paused,** the app still looks at which emails you opened, for the statistics. It sorts nothing until you press *Resume* or *Sort now*.
+- **While paused,** the app still looks at which emails you opened, for the statistics. It sorts nothing until you resume or press *Sort now*.
+  `email-sorter run` stops straight away.
 - **While it stays running,** it also checks for labels you changed and mail you have read every 15 minutes. That uses no AI, and the time is fixed.
 
 ## Hide mail until you want it
@@ -197,7 +198,7 @@ If you update from a version before 0.7, what you already used stays allowed.
 
 *Export* under *Settings* saves your settings, your rules and what the app learned in one file. *Import* on the other computer
 puts them there. Passwords and keys are not in the file, so connect Gmail and your AI again. Sorting is paused after an import:
-uninstall the app on the old computer, then press *Resume*. Importing keeps a copy of what was there before.
+uninstall the app on the old computer, then press *Resume*. On a server, use `email-sorter resume`. Importing keeps a copy of what was there before.
 
 The file names who writes to you, so keep it private.
 
@@ -277,6 +278,8 @@ email-sorter app             stay running: sort mail and serve the control panel
 email-sorter run --force     sort now
 email-sorter run --dry-run   show the sorting, change nothing
 email-sorter watch           stay running and sort mail as it arrives
+email-sorter pause           stop sorting, also on a server
+email-sorter resume          go on sorting after a pause or an import
 email-sorter hide ...        keep some types or importance levels out of the inbox (--undo puts mail back)
 email-sorter tell "..."      say how to sort something, in your own words
 email-sorter ai              choose which AI does the sorting (--test tries the current one)

@@ -1,4 +1,4 @@
-"""email-sorter open | app | setup | ai | allow | edit | run | watch | tell | hide | review | archive | status | export | import"""
+"""email-sorter open | app | setup | ai | allow | edit | run | watch | pause | resume | tell | hide | review | archive | status | export | import"""
 
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ from . import app, backup, classify, layer
 from . import config as cfg
 from . import state as st
 from .contract import AIError, MailError, MailRefused, is_local
-from .run import archive_old, is_due, run, tidy, unhide, unsubscribe_from
+from .run import archive_old, full_run_due, is_due, over_limit, run, tidy, unhide, unsubscribe_from
 from .state import State
-from .watch import over_limit, watch
+from .watch import watch
 
 log = logging.getLogger("email_sorter")
 
@@ -157,7 +157,7 @@ def cmd_export(args) -> int:
 def cmd_import(args) -> int:
     with open(args.file, "rb") as file:
         kept = backup.restore(file.read())
-    print(f"Done. What was there before is in {kept}.\nSorting is paused, in case another computer still does it: press Resume in the control panel.")
+    print(f"Done. What was there before is in {kept}.\nSorting is paused, in case another computer still does it: press Resume in the control panel, or run: email-sorter resume")
     return 0
 
 
@@ -185,12 +185,17 @@ def cmd_edit(args) -> int:
 
 def cmd_run(args) -> int:
     start_logging()
-    state = open_state()
+    state, asked = open_state(), args.force or args.dry_run
+    if state.is_paused() and not asked:
+        log.info("Sorting is paused, so nothing was done. To go on: email-sorter resume")
+        return 0
     try:
         config = cfg.load()
-        full = args.force or args.dry_run or is_due(state, config.run.min_hours_between_runs)
+        full = asked or full_run_due(state, config)
+        if not full and is_due(state, config.run.min_hours_between_runs):
+            log.info("Daily token limit reached, so new emails wait for the daily run")
         refused = state.get_meta("mail_refused")
-        if refused and not (args.force or args.dry_run):
+        if refused and not asked:
             raise MailError(f"{refused}\nTo try again: email-sorter run --force")
         with layer.open_mail(config) as box:
             state.set_meta("mail_refused", "")
@@ -213,6 +218,18 @@ def cmd_run(args) -> int:
         log.exception("Unexpected error")
         state.set_meta("last_error", repr(e))
         return 1
+
+
+def cmd_pause(args) -> int:
+    open_state().set_paused(True)
+    print("Sorting is paused. To go on: email-sorter resume")
+    return 0
+
+
+def cmd_resume(args) -> int:
+    open_state().set_paused(False)
+    print("Sorting goes on the next time the app looks for mail, or at the next scheduled run.")
+    return 0
 
 
 def cmd_watch(args) -> int:
@@ -320,6 +337,8 @@ def cmd_status(args) -> int:
     state = open_state()
     last = state.get_meta("last_success")
     print("Last full run:", time.strftime("%a %d %b %H:%M", time.localtime(float(last))) if last else "never")
+    if state.is_paused():
+        print("Sorting is paused. To go on: email-sorter resume")
     if state.get_meta("last_error"):
         print("Last problem:", state.get_meta("last_error"))
     if state.get_meta("ai_refused"):
@@ -376,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--dry-run", action="store_true", help="show the sorting without changing Gmail")
     run_parser.set_defaults(func=cmd_run)
     commands.add_parser("watch", help="stay running and sort mail as it arrives").set_defaults(func=cmd_watch)
+    commands.add_parser("pause", help="stop sorting until you resume").set_defaults(func=cmd_pause)
+    commands.add_parser("resume", help="go on sorting after a pause or an import").set_defaults(func=cmd_resume)
     hide_parser = commands.add_parser("hide", help="keep some types or importance levels out of the inbox")
     hide_parser.add_argument("names", nargs="*", help='such as "4 Noise" Promotions. Replaces the earlier choice')
     hide_parser.add_argument("--undo", action="store_true", help="hide nothing, and put hidden mail back in the inbox")
