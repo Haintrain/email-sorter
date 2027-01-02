@@ -14,8 +14,8 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { height: 100%; }
-body { margin: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr); background: var(--page); color: var(--ink); }
+html { height: 100%; }
+body { min-height: 100%; margin: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr); background: var(--page); color: var(--ink); }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 1.6rem; font-weight: 650; letter-spacing: -.01em; }
 h2 { font-size: 1.1rem; font-weight: 650; }
