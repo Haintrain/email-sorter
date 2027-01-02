@@ -6,6 +6,8 @@ import os
 import re
 import shutil
 import subprocess
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..contract import AIError, AIRefused
@@ -13,15 +15,44 @@ from ..contract import AIError, AIRefused
 TIMEOUT = 600  # seconds for one batch
 SECRET = re.compile(r"PASSWORD|API_KEY|AUTH_TOKEN|OAUTH_TOKEN|ACCESS_TOKEN|SECRET", re.IGNORECASE)
 NO = re.compile(
-    r"\b(usage|rate|session|weekly|daily|\d+-hour) limit|limit reached|too many requests|\b(401|403|429)\b"
+    r"\b(usage|rate|session|weekly|daily|\d+-hour) limit|limit reached|hit your [\w -]{0,30}limit|out of [\w -]{0,20}usage|too many requests|\b(401|403|429)\b"
     r"|not (signed|logged) in|(log|sign) ?in again|/login|authenticat|credit balance",
+    re.IGNORECASE,
+)  # fmt: skip
+
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+ENDS = re.compile(  # "resets 3:30pm", "resets Oct 9, 10am", "try again at Oct 9th, 2026 10:00 AM"
+    r"(?:resets?|try again)(?: at| on)?:? +"
+    rf"(?:(?P<month>{'|'.join(MONTHS)})[a-z]* +(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?:,? +(?P<year>\d{{4}}))?(?:,| at)* +)?"
+    r"(?P<hour>1[0-2]|0?[1-9])(?::(?P<minute>\d\d))? ?(?P<half>[ap])\.?m\b",
     re.IGNORECASE,
 )  # fmt: skip
 
 
 def problem(text: str, said: str) -> AIError:
     """The error for what the program said: a refusal, which must not be tried again and again, or any other."""
-    return (AIRefused if NO.search(said) else AIError)(text)
+    return AIRefused(text, limit_ends(said)) if NO.search(said) else AIError(text)
+
+
+def limit_ends(said: str, now: float | None = None) -> float | None:
+    """When the program said that the limit ends, as a Unix time. These programs give it in this computer's own time zone."""
+    found = ENDS.search(re.sub(r"\s", " ", said))
+    if not found:
+        return None
+    today = datetime.fromtimestamp(time.time() if now is None else now)
+    hour = int(found["hour"]) % 12 + (12 if found["half"].lower() == "p" else 0)
+    try:
+        end = today.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+        if found["month"]:
+            month = MONTHS.index(found["month"].lower()) + 1
+            end = end.replace(year=int(found["year"] or today.year), month=month, day=int(found["day"]))
+            if end < today and not found["year"] and month < today.month:
+                end = end.replace(year=today.year + 1)  # "resets Jan 2", said in December
+        elif end < today:
+            end += timedelta(days=1)
+        return end.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None  # not a real date
 
 
 def find_program(name: str, *places: Path) -> str | None:

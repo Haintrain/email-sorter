@@ -184,6 +184,26 @@ def test_after_a_refusal_the_ai_is_left_alone_until_the_user_asks(state):
     assert seen == [1] and len(asked) == 2 and state.is_sorted(1001) and state.is_sorted(1002)
 
 
+@pytest.mark.parametrize("paused", [False, True])
+def test_mail_that_waits_for_a_limit_is_sorted_when_it_ends(state, paused):
+    box, asked = WatchedBox([mail(1)]), []
+
+    def ask(prompt, schema):
+        asked.append(prompt)
+        if len(asked) == 1:
+            raise AIRefused("usage limit reached", time.time() + 3600)
+        return everything_is("Jobs", "3 Low")(prompt, schema)
+
+    def ends():
+        state.set_meta("ai_again_at", str(time.time() - 1))
+        if paused:
+            state.set_meta("paused", "1")
+
+    seen = []
+    go(box, state, lambda: None, lambda: (seen.append(len(asked)), ends()), lambda: None, ask=ask)
+    assert seen == [1] and state.is_sorted(1001) is not paused and len(asked) == (1 if paused else 2)
+
+
 def test_an_ai_that_refused_is_not_asked_again_when_gmail_breaks_off_the_run(state, monkeypatch):
     box, asked, scans = WatchedBox([mail(1)]), [], []
     state.set_meta("history_at", str(time.time()))

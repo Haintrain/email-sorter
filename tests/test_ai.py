@@ -2,6 +2,8 @@ import http.server
 import json
 import sys
 import threading
+import time
+from datetime import datetime
 
 import pytest
 
@@ -9,7 +11,7 @@ from email_sorter import cli, layer
 from email_sorter import config as cfg
 from email_sorter.config import AIConfig
 from email_sorter.contract import AIError, AIRefused
-from email_sorter.modules import _claude, claude_code, codex
+from email_sorter.modules import _claude, _program, claude_code, codex
 
 ANSWER = '{"emails": [{"id": 0, "type": "Money", "importance": "1 Act now"}]}'
 unix_only = pytest.mark.skipif(sys.platform == "win32", reason="uses a shell script")
@@ -218,6 +220,31 @@ def test_a_refusal_by_a_program_is_told_from_other_trouble(tmp_path, monkeypatch
     with pytest.raises(AIError) as error:
         layer.connect_ai(AIConfig("claude-code"))("x", {})
     assert type(error.value) is kind
+
+
+@pytest.mark.parametrize("said, ends", [
+    ("You've hit your 5-hour limit · resets 3:30pm (Australia/Sydney)", (2026, 12, 30, 15, 30)),
+    ("You've hit your 5-hour limit · resets 4:40am (Australia/Sydney)", (2026, 12, 31, 4, 40)),
+    ("5-hour limit reached - resets 12am", (2026, 12, 31, 0, 0)),
+    ("You've hit your weekly limit · resets Jan 2, 10am", (2027, 1, 2, 10, 0)),
+    ("You’ve hit your usage limit. Try again at Jan 3rd, 2027 9:05 AM.", (2027, 1, 3, 9, 5)),
+    ("You've hit your limit · resets Feb 31, 10am", None),
+    ("You've hit your limit · resets 15pm", None),
+    ("Usage limit reached. Try again later", None),
+])  # fmt: skip
+def test_the_end_of_a_limit_is_read_from_the_message(said, ends):
+    now = datetime(2026, 12, 30, 14, 55).timestamp()
+    assert _program.limit_ends(said, now) == (ends and datetime(*ends).timestamp())
+    assert isinstance(_program.problem(said, said), AIRefused)
+
+
+@pytest.mark.parametrize("value, wait", [("90", 90), ("Wed, 21 Oct 2015 07:28:00 GMT", None), ("soon", None), ("", None)])
+def test_a_server_says_when_to_come_back(server, value, wait):
+    server.replies["/v1/chat/completions"] = lambda body: (429, {}, {"Retry-After": value})
+    with pytest.raises(AIRefused) as error:
+        endpoint(server)("a", {})
+    until = error.value.until
+    assert until == (1445412480 if "2015" in value else None) if wait is None else abs(until - time.time() - wait) < 5
 
 
 def test_choosing_an_ai_is_what_allows_it(server, tmp_path, monkeypatch, capsys):

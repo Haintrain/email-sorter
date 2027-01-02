@@ -27,6 +27,8 @@ MAX_SCAN = 5000  # newest emails to count senders in
 ARCHIVE_BATCH = 500
 RECENT = 20  # how many of a sender's emails to look through for an unsubscribe header
 OPENS_DAYS = 14  # how long to wait for an email to be opened
+AFTER_RESET = 120  # seconds to wait after an AI's limit ends, as services round the time
+SHORTEST_WAIT = 900  # seconds before an AI that refused is tried again, however soon its service says
 LONGEST_GAP = 300  # seconds between looks for the time of opening to count
 BETWEEN = (2.0, 8.0)  # seconds between two unsubscribe requests, at random
 RECHECK_DAYS = 30  # look again at a sender that was in use
@@ -46,14 +48,27 @@ def over_limit(state: State, config: Config) -> bool:
 
 
 def full_run_due(state: State, config: Config) -> bool:
-    """Past the daily token limit or after the AI refused, only the daily run goes ahead, however often the settings ask."""
+    """Past the daily token limit or after the AI refused, only the daily run goes ahead, however often the settings ask.
+
+    Except once, when the time has come that the AI's service gave for the end of its limit.
+    """
+    if limit_ended(state) and not over_limit(state, config):
+        return True
     hours = config.run.min_hours_between_runs
     once_a_day = over_limit(state, config) or state.get_meta("ai_refused")
     return is_due(state, max(hours, DAILY_HOURS) if once_a_day else hours)
 
 
+def limit_ended(state: State) -> bool:
+    """Whether the AI refused, and the time its service gave for trying again has passed."""
+    again = state.ai_again_at()
+    return bool(state.get_meta("ai_refused")) and again is not None and time.time() >= again
+
+
 def refused_this_run(state: State) -> bool:
     """Whether this full run is being repeated because Gmail failed after the AI refused. After a day the AI is asked again."""
+    if limit_ended(state):
+        return False
     at = float(state.get_meta("run_refused_at") or 0)
     return bool(state.get_meta("ai_refused")) and time.time() - at < DAILY_HOURS * 3600
 
@@ -336,7 +351,7 @@ def run(box: MailBox, state: State, config: Config, *, dry_run: bool = False, as
             log.info("The AI refused earlier, so new emails wait for the next daily run")
         else:
             counts = sort_mail(box, state, config, ask=ask)
-            state.set_meta("ai_refused", "")
+            state.forget_ai_refusal()
             log.info("Sorted: %s", ", ".join(f"{n} {level}" for level, n in sorted(counts.items())) or "nothing new")
     except AIRefused as e:
         note_refusal(state, e)
@@ -356,6 +371,15 @@ def run(box: MailBox, state: State, config: Config, *, dry_run: bool = False, as
 
 
 def note_refusal(state: State, error: AIRefused) -> None:
-    """The AI's service said no. New mail now waits for the next daily run, so it is not asked again and again."""
-    log.warning("%s. The AI is left alone until the next daily run, or until you use Sort now or: email-sorter run --force", error)
+    """The AI's service said no. New mail now waits, so that it is not asked again and again.
+
+    If the service said when its limit ends, the AI is tried once after that. If that try is refused too, or no time was
+    given, it waits for the next daily run.
+    """
+    again = None
+    if error.until and not limit_ended(state):
+        again = max(error.until + AFTER_RESET, time.time() + SHORTEST_WAIT)
+    until = time.strftime("%a %d %b %H:%M", time.localtime(again)) if again else "the next daily run"
+    log.warning("%s. The AI is left alone until %s, or until you use Sort now or: email-sorter run --force", error, until)
     state.set_meta("ai_refused", str(error))
+    state.set_meta("ai_again_at", str(again or ""))

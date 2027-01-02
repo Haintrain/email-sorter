@@ -127,7 +127,7 @@ def cmd_ai(args) -> int:
     if key:
         cfg.set_ai_key(layer.ai_server(config.ai), key)
     cfg.write_settings(text)
-    open_state().set_meta("ai_refused", "")
+    open_state().forget_ai_refusal()
     print("Saved. The next run uses it.")
     return 0
 
@@ -190,14 +190,14 @@ def cmd_run(args) -> int:
         full = asked or full_run_due(state, config)
         if not full and is_due(state, config.run.min_hours_between_runs):
             why = "The AI refused earlier" if state.get_meta("ai_refused") else "Daily token limit reached"
-            log.info("%s, so new emails wait for the daily run", why)
+            log.info("%s, so new emails wait", why)
         refused = state.get_meta("mail_refused")
         if refused and not asked:
             raise MailError(f"{refused}\nTo try again: email-sorter run --force")
         with layer.open_mail(config) as box:
             state.set_meta("mail_refused", "")
             if args.force:
-                state.set_meta("ai_refused", "")  # the user wants it tried again
+                state.forget_ai_refusal()  # the user wants it tried again
             if full:
                 run(box, state, config, dry_run=args.dry_run)
             else:
@@ -341,7 +341,9 @@ def cmd_status(args) -> int:
     if state.get_meta("last_error"):
         print("Last problem:", state.get_meta("last_error"))
     if state.get_meta("ai_refused"):
-        print("The AI refused, and is asked again at the next daily run:", state.get_meta("ai_refused"))
+        again = state.ai_again_at()
+        when = time.strftime("after %a %d %b %H:%M", time.localtime(again)) if again else "at the next daily run"
+        print(f"The AI refused, and is asked again {when}:", state.get_meta("ai_refused"))
     print("Emails sorted:", state.count_sorted())
     for days, label in ((1, "24 hours"), (30, "30 days")):
         emails, tokens = state.usage(days)

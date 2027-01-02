@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 
 from ..contract import AIError, AIRefused, is_local
 
@@ -18,6 +20,15 @@ class NotAccepted(AIError):
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None  # following one could carry the key and the emails to another server
+
+
+def retry_after(headers) -> float | None:
+    """When the server said to come back, as a Unix time. The header holds seconds or a date."""
+    value = (headers.get("Retry-After") or "").strip()
+    try:
+        return time.time() + int(value) if value.isdecimal() else parsedate_to_datetime(value).timestamp()
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def request_json(url: str, body: dict | None = None, key: str | None = None, timeout: int = TIMEOUT) -> dict:
@@ -37,7 +48,7 @@ def request_json(url: str, body: dict | None = None, key: str | None = None, tim
         if e.code in (401, 403):
             raise AIRefused(f"{url} refused the API key ({e.code}): {detail[:300]}") from e
         if e.code == 429:
-            raise AIRefused(f"{url} says there were too many requests (429): {detail[:300]}") from e
+            raise AIRefused(f"{url} says there were too many requests (429): {detail[:300]}", retry_after(e.headers)) from e
         kind = NotAccepted if e.code in (400, 422) else AIError
         raise kind(f"{url} answered {e.code}: {detail[:300]}") from e
     except TimeoutError as e:

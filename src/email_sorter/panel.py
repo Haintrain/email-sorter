@@ -230,6 +230,7 @@ class Panel:
                 "last_run": float(state.get_meta("last_success") or 0) or None,
                 "last_look": float(state.get_meta("last_look") or 0) or None,
                 "problem": state.get_meta("last_error") or state.get_meta("ai_refused") or "",
+                "ai_again": None if state.get_meta("last_error") else state.ai_again_at(),
                 "suggestions": len(state.senders(st.SUGGESTED)),
                 "junk": bool(layer.old_mail_files(cfg.data_dir())),
                 "gmail": False, "ready": False, "email": "",
@@ -262,7 +263,7 @@ class Panel:
         if action == "sort":
             with self.state() as state:  # the user wants it tried again, whatever was refused before
                 state.set_meta("mail_refused", "")
-                state.set_meta("ai_refused", "")
+                state.forget_ai_refusal()
             self.nudge("sort")
         elif action in ("pause", "resume"):
             with self.state() as state:
@@ -541,7 +542,7 @@ class Panel:
                 cfg.set_ai_key(layer.ai_server(chosen), key)
             cfg.write_settings(text)
             with self.state() as state:
-                state.set_meta("ai_refused", "")
+                state.forget_ai_refusal()
         self.wake()
         return {"type": type_, "importance": importance}
 

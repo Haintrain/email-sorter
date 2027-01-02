@@ -51,7 +51,8 @@ the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible AP
 - **The control panel is closed to everyone else.** It listens on this PC only, and lets in only a browser that the app opened.
   Requests from other websites are refused. Subjects and sender names are only ever shown as text, never as part of the page.
 - **It takes no for an answer.** If Gmail refuses the sign-in, the app waits for you, and tries once when it is started again. If an AI refuses, such as at a usage limit, new mail
-  waits for the next daily run, or until you press *Sort now* or use `email-sorter run --force`.
+  waits. When the AI's service says when its limit ends, the app tries once more after that. Otherwise, or if that try is refused too,
+  it waits for the next daily run. *Sort now* or `email-sorter run --force` tries at once.
 - **Interrupted runs are safe to repeat.** Progress is saved email by email in SQLite, and a missed day is caught up.
 - **It learns from you.** Labels you change in Gmail become examples for the next run.
 
@@ -174,7 +175,7 @@ last ran. The last row is only about this project's code on GitHub.
 
 | What runs | Default time | Set up in | Change, pause or remove it | Last run or problem |
 |---|---|---|---|---|
-| **Daily full run:** sorts everything new, learns from labels you changed, and suggests senders to unsubscribe from | 20 hours after the last one finished, so about once a day. A missed or failed run is caught up | The app, as `min_hours_between_runs` under `[run]` | Change it with the [command](#commands) `email-sorter edit`. *Pause* in the control panel, or `email-sorter pause`, stops it until you press *Resume* or use `email-sorter resume` | *Activity* in the control panel, or `email-sorter status` |
+| **Daily full run:** sorts everything new, learns from labels you changed, and suggests senders to unsubscribe from | 20 hours after the last one finished, so about once a day. A missed or failed run is caught up. Also once after an AI limit ends, if the service said when | The app, as `min_hours_between_runs` under `[run]` | Change it with the [command](#commands) `email-sorter edit`. *Pause* in the control panel, or `email-sorter pause`, stops it until you press *Resume* or use `email-sorter resume` | *Activity* in the control panel, or `email-sorter status` |
 | **Sorting as mail arrives** | On. Looks for new mail about every minute | The app, as `on_arrival` and `every_minutes` under `[watch]` | *Settings* in the control panel turns it on or off. Change the minutes with `email-sorter edit`. *Pause* stops it too | The same |
 | **Starting the app on Windows,** which does nothing if it is already running | A minute after you sign in, then every hour | Windows Task Scheduler, as `Email Sorter`, made by **Install** | Leave it as it is, and use *Pause* to stop sorting. **Uninstall** removes it | `email-sorter.log` in the [data folder](#change-the-data-folder-or-the-port) |
 | **On a server, all the time,** instead of on a PC | The same as the first two rows | The container, with the command `email-sorter watch`. [How to set it up](docs/HOSTING.md) | Change `config.toml` and restart the container. Pause it with `email-sorter pause` in the container. Delete the container to remove it | `email-sorter status` in the container, or the host's log |

@@ -80,6 +80,7 @@ A model that runs on your own computer also has a licence of its own.
 - An API key is saved for one server in Windows Credential Manager. Changing the address does not send the old key along.
 - A module gets nothing until the user allows it, and never another module's key.
 - A refused sign-in is not repeated until the user acts or `app` or `watch` is started again. After a refusal by an AI, the next try is the next daily run.
+  If the service said when its limit ends, there is one try after that time too, at least 15 minutes after the refusal.
 - Unsubscribe requests go out only if Gmail verified the sender, only over HTTPS, and never to addresses inside the home
   network. Redirects are not followed.
 

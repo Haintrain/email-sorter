@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..contract import AI_GETS, AIError, AIRefused, AISettings, Ask, Module, Preset, Reply
 from ._claude import MODEL, SYSTEM, tokens
+from ._http import retry_after
 
 MODULE = Module(
     name="api",
@@ -45,8 +46,10 @@ def ask(prompt: str, schema: dict, model: str, key: str) -> str:
     except anthropic.AuthenticationError as e:
         raise AIRefused("The Claude API refused the key") from e
     except anthropic.APIStatusError as e:
-        kind = AIRefused if e.status_code in (403, 429) else AIError
-        raise kind(f"The Claude API answered {e.status_code}: {e.message}") from e
+        text = f"The Claude API answered {e.status_code}: {e.message}"
+        if e.status_code == 429:
+            raise AIRefused(text, retry_after(e.response.headers)) from e
+        raise (AIRefused if e.status_code == 403 else AIError)(text) from e
     except anthropic.APIConnectionError as e:
         raise AIError("Could not reach the Claude API") from e
     if response.stop_reason != "end_turn":

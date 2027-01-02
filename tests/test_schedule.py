@@ -113,6 +113,63 @@ def test_after_a_refusal_the_ai_is_asked_once_a_day_however_often_it_runs(host, 
     assert cli.main(["run"]) == 0 and len(asked) == 2
 
 
+def limited(monkeypatch, until):
+    asked = []
+
+    def refuse(prompt, schema):
+        asked.append(1)
+        raise AIRefused("usage limit reached", until)
+
+    monkeypatch.setattr(layer, "ask_ai", lambda config: refuse)
+    return asked
+
+
+def test_the_ai_is_tried_once_when_its_limit_ends(host, monkeypatch, capsys):
+    state, _ = host
+    asked = limited(monkeypatch, time.time() + 2 * HOUR)
+    cli.main(["run"])
+    assert 2 * HOUR < state.ai_again_at() - time.time() < 2.1 * HOUR
+    cli.main(["run"])
+    assert len(asked) == 1  # not before the time
+    cli.main(["status"])
+    assert "asked again after" in capsys.readouterr().out
+    state.set_meta("ai_again_at", str(time.time() - 1))
+    cli.main(["run"])
+    cli.main(["run"])
+    assert len(asked) == 2 and state.ai_again_at() is None  # refused again, so it waits for the daily run
+    last_run(state, 21)
+    cli.main(["run"])
+    assert len(asked) == 3 and state.ai_again_at()
+
+
+def test_waiting_mail_is_sorted_when_the_limit_ends(host, monkeypatch):
+    state, _ = host
+    limited(monkeypatch, time.time() + HOUR)
+    cli.main(["run"])
+    state.set_meta("ai_again_at", str(time.time() - 1))
+    monkeypatch.setattr(layer, "ask_ai", lambda config: everything_is("Jobs", "3 Low"))
+    cli.main(["run"])
+    assert state.is_sorted(1001) and not state.get_meta("ai_refused") and state.ai_again_at() is None
+
+
+def test_the_end_of_a_limit_does_not_lift_the_daily_token_limit(host, monkeypatch):
+    state, _ = host
+    asked = limited(monkeypatch, time.time() + HOUR)
+    settings(monkeypatch, "[watch]\ndaily_tokens = 1000\n")
+    cli.main(["run"])
+    state.set_meta("ai_again_at", str(time.time() - 1))
+    state.record_usage(1, 1000, 0)
+    cli.main(["run"])
+    assert len(asked) == 1
+
+
+def test_a_very_short_limit_is_not_tried_every_minute(host, monkeypatch):
+    state, _ = host
+    limited(monkeypatch, time.time() + 1)
+    cli.main(["run"])
+    assert state.ai_again_at() - time.time() > 800
+
+
 @pytest.fixture
 def refused_then_lost(host, monkeypatch):
     """A full run in which the AI refused and then Gmail failed. Gives the memory and how often the AI was asked."""

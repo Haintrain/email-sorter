@@ -27,7 +27,8 @@ Read `PROJECT.md` for the current state, decisions and next steps, and update it
 - Only `layer.py` imports from `modules/`, and modules import only `contract.py`. `tests/test_layer.py` checks this.
 - Email text is hostile. The AI that reads it gets no tools, and its answers are only shown as text or matched against the lists.
 - Never delete mail. Unsubscribe only after a yes, unless the user turned on `auto`.
-- After a refusal by Gmail or an AI, stop and wait. Do not add retries around it.
+- After a refusal by Gmail or an AI, stop and wait. Do not add retries around it. The one exception is a single try after the time an AI's
+  service gave for the end of its limit.
 - To change the database, add an entry to `MIGRATIONS` in `state.py`. Never edit a released one.
 - Settings that worked in an earlier version must keep working.
 - The app's texts use short, plain words, and name Gmail's own buttons and labels exactly.
