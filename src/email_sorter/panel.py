@@ -34,7 +34,7 @@ from .classify import classify, try_ai
 from .contract import AIError, MailBox, MailError, MailLost, MailRefused, Query, is_local
 from .junk import junk
 from .run import labels_to_verdict, over_limit, unsorted, unsubscribe_from
-from .state import State
+from .state import open_state
 from .stats import statistics
 from .unsubscribe import ADDRESS
 
@@ -209,7 +209,7 @@ class Panel:
         self.settings = threading.Lock()  # one change to the settings at a time
 
     def state(self):
-        return closing(State(cfg.data_dir() / "state.db"))
+        return closing(open_state())
 
     def nudge(self, *asks: str) -> None:
         """Ask the sorter for something, and have it look now instead of in a minute."""
@@ -274,7 +274,7 @@ class Panel:
 
     def get_activity(self, query) -> dict:
         with self.state() as state:
-            recent = state.db.execute("SELECT * FROM sorted ORDER BY at DESC LIMIT 60").fetchall()
+            recent = state.recent(60)
             day, month = state.usage(1), state.usage(30)
             answer = {
                 "recent": [{**dict(row), "msgid": str(row["msgid"])} for row in recent],

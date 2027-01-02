@@ -27,8 +27,11 @@ installed Windows task, moving the data folder by the steps in the README, `emai
 | Item | Location |
 | --- | --- |
 | Code | https://github.com/Haintrain/email-sorter |
+| Local copy of the code, to change and test | `Repos/email-sorter`, from the base folder that holds `Projects Main` |
+| The copy the author uses | `Apps/email-sorter/app`, from the same base folder. It is not a Git clone. Other people can install the app anywhere |
 | Design and reasons | `docs/PLAN.md` |
-| Modules | `docs/MODULES.md` |
+| Modules, and connecting a frontend | `docs/MODULES.md` |
+| Terms of Gmail and the AI services | "Terms of the services" in `docs/PLAN.md` |
 | What runs by itself, and when | "Scheduled runs" in `README.md` |
 | Running on a server | `docs/HOSTING.md` |
 | App data | `%LOCALAPPDATA%\email-sorter` on Windows, `~/.local/share/email-sorter` elsewhere, or the folder in `EMAIL_SORTER_HOME` |
@@ -51,6 +54,7 @@ The reasons behind the design are in `docs/PLAN.md`. Since then:
 | 2 Jan 2027 | Past the daily token limit or after a refusal by an AI, one full run a day still goes ahead, in the app and from a schedule. More frequent ones wait | A frequent schedule cannot run up costs or repeat a refused request, and a daily one never skips a day |
 | 2 Jan 2027 | MIT licence | Short and widely known. Others can reuse the code if they keep the copyright notice |
 | 2 Jan 2027 | Each pull request runs Rule Check from `projects-main`, at a fixed version. Dependabot offers new ones monthly | It finds full paths, AI credit, missing files and broken links. A mistake in a newer version cannot break this project |
+| 2 Jan 2027 | The control panel and the commands use only the app's own functions, never the database or a module directly. The methods of `State` count as such functions. `tests/test_layer.py` checks every file except the storage | A new frontend can connect, or the storage change, without changing the rest |
 
 ## Design summary
 

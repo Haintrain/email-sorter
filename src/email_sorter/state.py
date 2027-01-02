@@ -7,6 +7,10 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from . import config as cfg
+
+FILE = "state.db"  # in the data folder
+
 # Each entry takes the file one version further. Never change one that has been released: add another.
 # The first is as it is because files from before 0.7 have no version, but may have any part of it.
 MIGRATIONS = (
@@ -44,6 +48,11 @@ def copy(source: Path | str, target: Path | str) -> None:
     """Copy a whole file into another, which may be in use."""
     with closing(sqlite3.connect(source, timeout=30)) as old, closing(sqlite3.connect(target, timeout=30)) as new:
         old.backup(new)
+
+
+def open_state() -> State:
+    """The app's memory, for frontends and runs. Close it after use. Raises ConfigError if the data folder cannot be used."""
+    return State(cfg.data_dir() / FILE)
 
 
 class State:
@@ -105,6 +114,13 @@ class State:
 
     def verdict(self, msgid: int) -> sqlite3.Row | None:
         return self.db.execute("SELECT * FROM sorted WHERE msgid = ?", (msgid,)).fetchone()
+
+    def recent(self, limit: int) -> list[sqlite3.Row]:
+        """The emails sorted last, newest first."""
+        return self.db.execute("SELECT * FROM sorted ORDER BY at DESC LIMIT ?", (limit,)).fetchall()
+
+    def count_sorted(self) -> int:
+        return self.db.execute("SELECT count(*) FROM sorted").fetchone()[0]
 
     def record_correction(self, msgid: int, type_: str, importance: str) -> None:
         """The user changed our labels in Gmail: remember it, and stop treating it as a difference."""

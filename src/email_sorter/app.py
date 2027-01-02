@@ -14,7 +14,7 @@ import webbrowser
 
 from . import config as cfg
 from . import panel
-from .state import State
+from .state import open_state
 from .watch import watch
 
 TASK = "Email Sorter"  # the scheduled task that scripts/install.ps1 makes
@@ -54,7 +54,7 @@ def serve(*, connect=None, ask=None, port: int | None = None) -> int:
     try:
         while not ready():
             pause(60)
-        watch(State(cfg.data_dir() / "state.db"), pause=pause, connect=connect, ask=ask)
+        watch(open_state(), pause=pause, connect=connect, ask=ask)
     except KeyboardInterrupt:
         print("Stopped.")
     finally:

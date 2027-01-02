@@ -47,6 +47,40 @@ def test_modules_know_nothing_of_the_app_but_the_contract():
                 assert module.startswith("_"), f"{path.name} uses another module"
 
 
+STORAGE = {"state.py", "stats.py", "backup.py"}  # the app's own files that may work on the database
+SQL = {"db", "execute", "executemany", "executescript"}
+
+
+def database_use(code):
+    """Every line that opens the database or runs SQL, as (line, what it uses)."""
+    for node in ast.walk(ast.parse(code)):
+        if isinstance(node, ast.Import):
+            names = {one.name for one in node.names} & {"sqlite3"}
+        elif isinstance(node, ast.ImportFrom):
+            names = {node.module} & {"sqlite3"}
+        elif isinstance(node, ast.Attribute):
+            names = {node.attr} & SQL
+        elif isinstance(node, ast.Call):  # State(...) needs to know which file it is. open_state() does not
+            names = {getattr(node.func, "attr", getattr(node.func, "id", ""))} & {"State"}
+        else:
+            continue
+        yield from ((node.lineno, name) for name in names)
+
+
+def test_frontends_leave_the_database_to_the_app():
+    """Every file but the storage is checked, so a new frontend is too. The test above does the same for modules."""
+    assert {name for name in STORAGE if (APP / name).exists()} == STORAGE
+    files = {path.name: path for path in APP.glob("*.py") if path.name not in STORAGE}
+    assert {"panel.py", "cli.py"} <= files.keys()
+    found = [f"{name}:{line} uses {what}" for name, path in files.items() for line, what in database_use(path.read_text(encoding="utf-8"))]
+    assert not found, "use the functions in state.py instead: " + ", ".join(found)
+
+
+@pytest.mark.parametrize("code", ["import sqlite3", "from sqlite3 import connect", "state.db", "x.execute('SELECT 1')", "st.State('file')", "State(path)"])
+def test_the_database_check_notices(code):
+    assert list(database_use(code))
+
+
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     """A second folder for modules, looked through as well."""

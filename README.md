@@ -6,7 +6,9 @@ Sorts your Gmail by type and importance with an AI of your choice, and helps you
 It runs by itself as each email arrives, or once a day. On a Windows PC you use it through a control panel in your browser,
 so there are no commands to learn. It can also [run on a server](docs/HOSTING.md), without the panel, to sort mail while your PC is off.
 
-![The control panel: new mail by importance, each with its type](docs/panel-mail.png)
+![Sample data in the control panel: new mail by importance, each with its type](docs/panel-mail.png)
+
+_Sample data: the senders and emails in this picture are made up._
 
 - **Your categories.** Start with the built-in types and importance levels, or [write your own](#your-own-types-and-importance).
 - **Your AI.** Use a Claude or ChatGPT plan, an API key for almost any service, or a model on your own PC.
@@ -80,6 +82,8 @@ reply = ask(prompt, schema)
 - **To add one,** put a file in `modules/`. It is found by itself, and appears in the control panel.
 - **To remove one,** delete its file. What it brought in stays, and everything else keeps working.
 - **The rules:** it gets nothing until you allow it, never sees another module's key, and stops when a service says no.
+- **To connect a new frontend,** such as another screen or command, follow [these steps](docs/MODULES.md#connecting-a-frontend).
+  It uses the app's own functions, never the database or a module directly.
 
 [docs/MODULES.md](docs/MODULES.md) has the details and a complete example.
 
@@ -113,7 +117,9 @@ the Start menu.
 - **Settings:** once a day or as mail arrives, the daily token limit, the AI, the Gmail sign-in, [what each part may do](#what-each-part-may-do),
   and [export and import](#move-to-another-computer).
 
-![Statistics: emails per week, share opened, and typical time to open](docs/panel-statistics.png)
+![Sample data in the statistics: emails per week, share opened, and typical time to open](docs/panel-statistics.png)
+
+_Sample data: the numbers in this picture come from made-up mail._
 
 Gmail does not say when an email is opened. The app notices it within about a minute while it is running, so opening times start from the day you
 install it, and emails opened while the PC was off are left out. Marking as read counts as opening.
@@ -164,7 +170,7 @@ a ChatGPT plan.
 ## Scheduled runs
 
 Waking the app and deciding whether to sort are separate. Something outside starts the app. The app then checks its own settings and when it
-last ran.
+last ran. The last row is only about this project's code on GitHub.
 
 | What runs | Default time | Set up in | Change, pause or remove it | Last run or problem |
 |---|---|---|---|---|
@@ -173,6 +179,7 @@ last ran.
 | **Starting the app on Windows,** which does nothing if it is already running | A minute after you sign in, then every hour | Windows Task Scheduler, as `Email Sorter`, made by **Install** | Leave it as it is, and use *Pause* to stop sorting. **Uninstall** removes it | `email-sorter.log` in the [data folder](#change-the-data-folder-or-the-port) |
 | **On a server, all the time,** instead of on a PC | The same as the first two rows | The container, with the command `email-sorter watch`. [How to set it up](docs/HOSTING.md) | Change `config.toml` and restart the container. Pause it with `email-sorter pause` in the container. Delete the container to remove it | `email-sorter status` in the container, or the host's log |
 | **On a server, on a schedule,** instead of on a PC | You choose, such as every hour | The host's own schedule, with the command `email-sorter run`. [How to set it up](docs/HOSTING.md#on-a-schedule-instead) | Change or remove it at the host. Pause it there, or with `email-sorter pause` | The same |
+| **Checking for a new version of Rule Check,** the check on this project's pull requests. It offers one in a pull request, and never touches the app or your mail | Once a month | Dependabot on GitHub, in `.github/dependabot.yml`. A copy of this repository on your PC does not run it | Change `interval` in that file. Pause it with `open-pull-requests-limit: 0` there, or delete the file to remove it | The *Dependabot* tab in the repository's dependency graph on GitHub, and its pull requests |
 
 - **Installing again or updating** keeps your settings and the pause. It makes the Windows task again, so a change made in Task Scheduler is lost.
 - **While paused,** the app still looks at which emails you opened, for the statistics. It sorts nothing until you resume or press *Sort now*.
