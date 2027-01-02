@@ -1,0 +1,9 @@
+# Offers new versions of Rule Check, and nothing else, in a pull request once a month.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    allow:
+      - dependency-name: "Haintrain/projects-main*"
