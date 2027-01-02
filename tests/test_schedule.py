@@ -8,7 +8,7 @@ from test_run import FakeBox, everything_is, mail
 
 from email_sorter import cli, layer
 from email_sorter import config as cfg
-from email_sorter.contract import AIRefused
+from email_sorter.contract import AIRefused, MailLost
 
 HOUR = 3600
 
@@ -34,6 +34,13 @@ def host(tmp_path, monkeypatch):
 
 
 class MailBox(FakeBox):
+    lost = False  # whether the connection breaks after the sorting, when the senders are counted
+
+    def sender_lines(self, uids):
+        if self.lost:
+            raise MailLost("Gmail closed the connection")
+        return super().sender_lines(uids)
+
     def __enter__(self):
         return self
 
@@ -104,3 +111,53 @@ def test_after_a_refusal_the_ai_is_asked_once_a_day_however_often_it_runs(host, 
     assert cli.main(["run"]) == 0 and len(asked) == 1
     last_run(state, 21)
     assert cli.main(["run"]) == 0 and len(asked) == 2
+
+
+@pytest.fixture
+def refused_then_lost(host, monkeypatch):
+    """A full run in which the AI refused and then Gmail failed. Gives the memory and how often the AI was asked."""
+    state, _ = host
+    asked = []
+
+    def refuse(prompt, schema):
+        asked.append(1)
+        raise AIRefused("usage limit reached")
+
+    monkeypatch.setattr(layer, "ask_ai", lambda config: refuse)
+    monkeypatch.setattr(MailBox, "lost", True)
+    assert cli.main(["run"]) == 1 and len(asked) == 1 and not state.get_meta("last_success")
+    return state, asked
+
+
+def test_a_run_repeated_after_gmail_failed_leaves_out_the_ai_that_refused(refused_then_lost, monkeypatch):
+    state, asked = refused_then_lost
+    assert cli.main(["run"]) == 1 and len(asked) == 1
+    monkeypatch.setattr(MailBox, "lost", False)
+    assert cli.main(["run"]) == 0 and len(asked) == 1
+    assert state.get_meta("last_success") and state.get_meta("history_at")  # the rest of the run is done
+    assert state.get_meta("ai_refused") and not state.is_sorted(1001)
+    last_run(state, 21)
+    monkeypatch.setattr(layer, "ask_ai", lambda config: everything_is("Jobs", "3 Low"))
+    assert cli.main(["run"]) == 0 and state.is_sorted(1001) and not state.get_meta("ai_refused")
+
+
+def test_the_ai_is_asked_again_a_day_later_even_if_gmail_kept_failing(refused_then_lost):
+    state, asked = refused_then_lost
+    state.set_meta("run_refused_at", str(time.time() - 21 * HOUR))
+    assert cli.main(["run"]) == 1 and len(asked) == 2
+    assert cli.main(["run"]) == 1 and len(asked) == 2
+
+
+@pytest.mark.parametrize("commands", [[["run", "--force"]], [["resume"], ["run"]]])
+def test_the_user_can_have_the_ai_asked_again_at_once(refused_then_lost, commands):
+    _, asked = refused_then_lost
+    for command in commands:
+        cli.main(command)
+    assert len(asked) == 2
+
+
+def test_the_daily_run_asks_an_ai_that_refused_on_arrival(host):
+    state, _ = host
+    state.set_meta("ai_refused", "usage limit reached")
+    last_run(state, 21)
+    assert cli.main(["run"]) == 0 and state.is_sorted(1001)

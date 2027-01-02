@@ -196,6 +196,8 @@ def cmd_run(args) -> int:
             raise MailError(f"{refused}\nTo try again: email-sorter run --force")
         with layer.open_mail(config) as box:
             state.set_meta("mail_refused", "")
+            if args.force:
+                state.set_meta("ai_refused", "")  # the user wants it tried again
             if full:
                 run(box, state, config, dry_run=args.dry_run)
             else:
