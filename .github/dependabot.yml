@@ -7,3 +7,6 @@ updates:
       interval: monthly
     allow:
       - dependency-name: "Haintrain/projects-main*"
+    groups:
+      rule-check:  # Both parts move to a new version together.
+        patterns: ["Haintrain/projects-main*"]
