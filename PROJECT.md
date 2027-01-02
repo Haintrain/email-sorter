@@ -79,4 +79,5 @@ Possible later:
 - Should mail older than three weeks be archived regularly, or only when asked?
 - Should there be `email-sorter pause` and `resume` commands? Only the control panel has those buttons, so a server whose memory was copied or
   imported while paused cannot be started again from there.
-- Should `email-sorter run` also respect the pause and `daily_tokens`? Now only the app that stays running does.
+- Should `email-sorter run` also respect the pause and `daily_tokens`? Now only the app that stays running respects the pause, and the limit
+  only holds back sorting on arrival, never a full run.
