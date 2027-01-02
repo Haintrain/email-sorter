@@ -1,0 +1,24 @@
+# Temporary: tries the step once on a merged pull request. The next commit removes this file.
+name: Try the step
+on:
+  push:
+    branches: [remove-claudes-line]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  remove:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Haintrain/projects-main
+          ref: 5f2a5f77590dda708df00eaa13cb8f429c28b918
+          persist-credentials: false
+      - name: Use pull request 11
+        run: |
+          echo '{"pull_request": {"number": 11}}' > "$RUNNER_TEMP/event.json"
+          GITHUB_EVENT_PATH="$RUNNER_TEMP/event.json" python3 rule-check/remove_credit.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
