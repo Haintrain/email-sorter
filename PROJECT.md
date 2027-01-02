@@ -39,6 +39,7 @@ The reasons behind the design are in `docs/PLAN.md`. Since then:
 | 2 Jan 2027 | After a refused Gmail sign-in, wait for the user. After a refusal by an AI, ask once a day at most | Repeating a refused request can get an account warned or blocked |
 | 2 Jan 2027 | At most 50 unsubscribes in 24 hours, 2 to 8 seconds apart | The same |
 | 2 Jan 2027 | Importing pauses sorting | The other computer may still be sorting the same mail |
+| 2 Jan 2027 | MIT licence | Short and widely known. Others can reuse the code if they keep the copyright notice |
 
 ## Design summary
 
@@ -69,5 +70,4 @@ Possible later:
 
 ## Open questions
 
-- Which licence should the repository have? It has none yet.
 - Should mail older than three weeks be archived regularly, or only when asked?
