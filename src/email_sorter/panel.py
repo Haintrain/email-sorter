@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import imaplib
 import json
 import logging
 import os
@@ -28,13 +27,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import keyring.errors
 
-from . import ai
+from . import backup, layer
 from . import config as cfg
 from . import state as st
-from .ai import ClassifyError
 from .classify import classify, try_ai
-from .junk import junk, lists
-from .mailbox import Mailbox, MailError
+from .contract import AIError, MailBox, MailError, MailLost, MailRefused, Query, is_local
+from .junk import junk
 from .run import labels_to_verdict, unsorted, unsubscribe_from
 from .state import State
 from .stats import statistics
@@ -50,6 +48,7 @@ MOST_NEW = 300  # new emails to list, newest first
 KEEP_CONNECTED = 300  # seconds without a question before the connection to Gmail is dropped
 PREVIEW = 15
 MAX_BODY = 200_000
+MAX_IMPORT = 200_000_000
 
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -119,8 +118,8 @@ def address() -> str:
 class Mail:
     """One connection to Gmail for all pages, kept for a few minutes, because signing in takes a second or two."""
 
-    def __init__(self, connect):
-        self.connect, self.lock = connect, threading.RLock()
+    def __init__(self, connect, state):
+        self.connect, self.state, self.lock = connect, state, threading.RLock()
         self.box, self.login, self.used = None, None, 0.0
 
     @contextmanager
@@ -130,13 +129,27 @@ class Mail:
             login = (config.email, cfg.get_password(config.email))
             if self.box and (login != self.login or not self._alive()):
                 self.drop()
+            if not layer.mail_allowed(config):
+                self.drop()
             if not self.box:
-                self.box, self.login = self.connect(*login), login
+                self.box, self.login = self._connect(config), login
             try:
                 yield self.box, config
                 self.used = time.monotonic()
-            except (imaplib.IMAP4.error, OSError):
+            except (MailLost, OSError):
                 self.drop()
+                raise
+
+    def _connect(self, config: cfg.Config) -> MailBox:
+        """Sign in, unless that was refused before: then it waits until the user connects again or presses Sort now."""
+        with self.state() as state:
+            refused = state.get_meta("mail_refused")
+            if refused:
+                raise MailRefused(refused)
+            try:
+                return layer.open_mail(config, self.connect)
+            except MailRefused as e:
+                state.set_meta("mail_refused", str(e))
                 raise
 
     def _alive(self) -> bool:
@@ -146,7 +159,7 @@ class Mail:
         try:
             self.box.has_new_mail()
             return idle < KEEP_CONNECTED
-        except (imaplib.IMAP4.error, OSError, MailError):
+        except (OSError, MailError):
             return False
 
     def drop(self) -> None:
@@ -163,7 +176,7 @@ class Mail:
                 self.lock.release()
 
 
-def _uid(box: Mailbox, msgid: int) -> int:
+def _uid(box: MailBox, msgid: int) -> int:
     uid = box.find(msgid)
     if uid is None:
         raise NotFound("This email is no longer there. It may have been deleted in Gmail.")
@@ -183,9 +196,9 @@ def _text(data: dict, key: str, longest: int = 2000) -> str:
 class Panel:
     """Each public method answers one address: GET /api/mail is get_mail, POST /api/mail is post_mail."""
 
-    def __init__(self, wake=lambda: None, connect=Mailbox.connect, ask=None):
+    def __init__(self, wake=lambda: None, connect=None, ask=None):
         self.wake, self.ask = wake, ask
-        self.mail = Mail(connect)
+        self.mail = Mail(connect, self.state)
         self.settings = threading.Lock()  # one change to the settings at a time
 
     def state(self):
@@ -209,9 +222,9 @@ class Panel:
                 "waiting": state.get_meta("ask:sort") == "1",
                 "last_run": float(state.get_meta("last_success") or 0) or None,
                 "last_look": float(state.get_meta("last_look") or 0) or None,
-                "problem": state.get_meta("last_error") or "",
+                "problem": state.get_meta("last_error") or state.get_meta("ai_refused") or "",
                 "suggestions": len(state.senders(st.SUGGESTED)),
-                "junk": bool(lists(cfg.data_dir())),
+                "junk": bool(layer.old_mail_files(cfg.data_dir())),
                 "gmail": False, "ready": False, "email": "",
             }  # fmt: skip
             try:
@@ -229,6 +242,7 @@ class Panel:
                 "hidden": sorted(config.hidden),
                 "on_arrival": config.watch.on_arrival,
                 "limit_reached": over_limit(state, config),
+                "ai_problem": layer.ai_problem(config),
             }
             try:
                 status["gmail"] = bool(cfg.get_password(config.email))
@@ -238,6 +252,10 @@ class Panel:
 
     def post_control(self, data) -> dict:
         action = data.get("action")
+        if action in ("sort", "resume"):  # the user wants it tried again, whatever was refused before
+            with self.state() as state:
+                state.set_meta("mail_refused", "")
+                state.set_meta("ai_refused", "")
         if action == "sort":
             self.nudge("sort")
         elif action in ("pause", "resume"):
@@ -266,18 +284,20 @@ class Panel:
             return statistics(state, cfg.load())
 
     def get_junk(self, query) -> dict:
-        return junk(cfg.data_dir())
+        config = cfg.load()
+        answer = junk(layer.old_mail(config, cfg.data_dir()))
+        return answer | {"blocked": [name for name in layer.modules("list") if not layer.allowed(config, name)]}
 
     # new mail
 
     def get_mail(self, query) -> dict:
         """What is not opened yet, from the days the sorter looks at. The mailbox itself stays where it is."""
         with self.mail.open() as (box, config):
-            new = f"is:unread newer_than:{config.run.lookback_days}d"
-            uids = set(box.search(f"in:inbox {new}"))
+            days = config.run.lookback_days
+            uids = set(box.search(Query(inbox=True, unread=True, newer_than=days)))
             for name in config.hidden:  # mail that has left the inbox is still new
                 kind = "Type" if name in config.categories.types else "Priority"
-                uids.update(box.with_label(f"{kind}/{name}", new))
+                uids.update(box.with_label(f"{kind}/{name}", Query(unread=True, newer_than=days)))
             shown = sorted(uids, reverse=True)[:MOST_NEW]
             emails = [_row(box, m, config) for m in sorted(box.headlines(shown), key=lambda m: -m.uid)]
         with self.state() as state:
@@ -319,6 +339,9 @@ class Panel:
 
     def get_preview(self, query) -> dict:
         """What sorting would do to the newest emails, without changing anything."""
+        problem = layer.ai_problem(cfg.load())
+        if problem:
+            raise AIError(problem)
         with self.mail.open() as (box, config), self.state() as state:
             waiting = unsorted(box, state, config, dry_run=True)
             messages = box.messages([m.uid for m in waiting[:PREVIEW]])
@@ -326,7 +349,8 @@ class Panel:
             answers = [
                 {**_row(box, message, config), "type": type_, "importance": importance, "summary": summary}
                 for message, type_, importance, summary in classify(
-                    messages, config.ai, config.categories, config.about_me, state.corrections(8), self.ask, state.record_usage
+                    messages, config.ai, config.categories, config.about_me, state.corrections(8),
+                    self.ask or layer.ask_ai(config), state.record_usage,
                 )
             ]
         return {"waiting": len(waiting), "emails": answers}
@@ -347,7 +371,7 @@ class Panel:
         with self.state() as state:
             if action == "unsubscribe":
                 with self.mail.open() as (box, config):
-                    unsubscribe_from(box, state, config, cfg.get_password(config.email), sender)
+                    unsubscribe_from(box, state, config, sender)
             elif action == "keep":
                 state.set_sender(sender, st.KEEP, detail="you said keep")
             elif action == "done":
@@ -445,7 +469,7 @@ class Panel:
             raise cfg.ConfigError("That does not look like an email address")
         if not password:
             raise cfg.ConfigError("Paste the app password")
-        with self.mail.connect(address_, password):
+        with (self.mail.connect or layer.connect_mail)(address_, password):
             pass
         with self.settings:
             first = not cfg.exists()
@@ -457,65 +481,92 @@ class Panel:
             if first:
                 with self.state() as state:
                     state.set_meta("paused", "1")  # nothing is sorted until the user has seen how and says start
-            cfg.write_settings(text)
+            # Pasting the password is the yes to opening the mailbox. Everything else is asked for when it is needed.
+            cfg.write_settings(layer.allow_mail(text if not first else f"{text}\n[modules]\nallowed = []\n"))
+            with self.state() as state:
+                state.set_meta("mail_refused", "")
         self.wake()
         return {}
 
     def get_ai(self, query) -> dict:
         config = cfg.load().ai
-        chosen = config.backend
-        if chosen == "auto":
-            chosen = "claude-code" if ai.find_claude() else "api"
+        off = {"backend": layer.OFF, "url": "", "title": "No AI", "uses": [], "requires": [], "gets": "", "default_model": "", "guide": "",
+               "about": "Nothing is sorted, and the rest keeps working: new mail, unsubscribe suggestions and statistics.", "found": None}  # fmt: skip
         return {
-            "backend": chosen, "model": config.model, "base_url": config.base_url,
-            "has_key": bool(chosen in ("api", "endpoint") and cfg.ai_key(config.base_url or cfg.ANTHROPIC_URL)),
-            "default_model": ai.CLAUDE_MODEL,
-            "found": {"claude-code": bool(ai.find_claude()), "codex": bool(ai.find_codex())},
+            "backend": layer.chosen_ai(config), "model": config.model, "base_url": config.base_url,
+            "local": bool(config.base_url) and is_local(config.base_url),
+            "has_key": bool(layer.ai_server(config) and cfg.ai_key(layer.ai_server(config))),
+            "choices": [{**choice, "local": bool(choice["url"]) and is_local(choice["url"])} for choice in layer.ai_choices()] + [off],
         }  # fmt: skip
 
     def _wanted_ai(self, data) -> tuple[cfg.AIConfig, str | None]:
         chosen = cfg.AIConfig(backend=data.get("backend"), model=_text(data, "model", 200))
-        if chosen.backend not in cfg.BACKENDS:
+        about = layer.modules("ai").get(chosen.backend)
+        if not about:
             raise cfg.ConfigError("Choose an AI")
-        if chosen.backend in ("endpoint", "ollama"):
-            chosen.base_url = cfg.clean_url(_text(data, "base_url") or (ai.OLLAMA_URL if chosen.backend == "ollama" else ""))
-            if cfg.is_local(chosen.base_url):
+        if "url" in about.uses:
+            chosen.base_url = cfg.clean_url(_text(data, "base_url") or about.default_url)
+            if is_local(chosen.base_url):
                 chosen.batch_size = 5  # small models lose track of long lists
         return chosen, _text(data, "key") or None
 
     def post_models(self, data) -> dict:
         chosen, key = self._wanted_ai(data)
-        return {"models": ai.list_models(chosen.backend, chosen.base_url, key or cfg.ai_key(chosen.base_url))}
+        return {"models": layer.ai_models(chosen, key)}
 
     def post_ai(self, data) -> dict:
-        """Try this AI on a made-up email, and save it only if that works."""
+        """Try this AI on a made-up email, and save and allow it only if that works."""
         cfg.check_writable()
+        if data.get("backend") == layer.OFF:
+            with self.settings:
+                cfg.write_settings(cfg.with_ai(cfg.read_settings(), cfg.AIConfig(backend=layer.OFF)))
+            self.wake()
+            return {"type": "", "importance": ""}
         chosen, key = self._wanted_ai(data)
-        if chosen.backend in ("endpoint", "ollama") and not chosen.model:
+        if "model" in layer.modules()[chosen.backend].requires and not chosen.model:
             raise cfg.ConfigError("Name the model to use")
         config = cfg.load()
         if chosen.base_url == config.ai.base_url and chosen.backend == config.ai.backend:
             chosen.batch_size = config.ai.batch_size  # only the model changes, so keep what the user set
-        type_, importance = try_ai(chosen, config.categories, key, self.ask)
+        type_, importance = try_ai(chosen, config.categories, self.ask or layer.connect_ai(chosen, key))
         with self.settings:
-            text = cfg.with_ai(cfg.read_settings(), chosen)
-            if key:
-                cfg.set_ai_key(chosen.base_url or cfg.ANTHROPIC_URL, key)
+            text = layer.with_permission(cfg.with_ai(cfg.read_settings(), chosen), chosen.backend, True)
+            if key and layer.ai_server(chosen):
+                cfg.set_ai_key(layer.ai_server(chosen), key)
             cfg.write_settings(text)
+            with self.state() as state:
+                state.set_meta("ai_refused", "")
         self.wake()
         return {"type": type_, "importance": importance}
 
     def post_signin(self, data) -> dict:
         """Open the AI's own sign-in, which continues in the browser."""
-        program, words = {
-            "claude-code": (ai.find_claude(), ["auth", "login"]),
-            "codex": (ai.find_codex(), ["login"]),
-        }.get(data.get("backend"), (None, []))
-        if not program:
-            raise cfg.ConfigError("That program is not installed on this PC")
+        command = layer.ai_sign_in(str(data.get("backend")))
+        if not command:
+            raise cfg.ConfigError("That program is not installed on this computer")
         flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
-        subprocess.Popen([program, *words], creationflags=flags)
+        subprocess.Popen(command, creationflags=flags)
         return {}
+
+    # what the modules may do
+
+    def get_modules(self, query) -> dict:
+        return layer.describe(cfg.load())
+
+    def post_modules(self, data) -> dict:
+        cfg.check_writable()
+        with self.settings:
+            cfg.write_settings(layer.with_permission(cfg.read_settings(), _text(data, "name", 100), data.get("allowed") is True))
+        self.wake()
+        return self.get_modules({})
+
+    # taking everything along
+
+    def import_data(self, body: bytes) -> dict:
+        with self.settings:
+            kept = backup.restore(body)
+        self.wake()
+        return {"kept": str(kept)}
 
 
 def version() -> str:
@@ -542,7 +593,7 @@ def _log_lines() -> list[str]:
         return file.read().decode("utf-8", "replace").splitlines()[1:][-80:][::-1]
 
 
-def _row(box: Mailbox, message, config: cfg.Config) -> dict:
+def _row(box: MailBox, message, config: cfg.Config) -> dict:
     def shown(prefix: str, names) -> str:
         return next((n for n in names if f"{prefix}/{n}" in message.labels), "")
 
@@ -587,20 +638,29 @@ class Handler(BaseHTTPRequestHandler):
             return self._let_in(query.get("ticket", ""))
         if not self._is_signed_in():
             return
+        if parts.path == "/api/export":
+            name = f'attachment; filename="email-sorter-{backup.stamp()}.zip"'
+            return self._send(HTTPStatus.OK, backup.export(), "application/zip", {"Content-Disposition": name})
         self._call("get", parts.path, query)
 
     def do_POST(self) -> None:
         length = self.headers.get("Content-Length", "")
-        if not length.isdigit() or int(length) > MAX_BODY:
+        importing = urlsplit(self.path).path == "/api/import"
+        if not length.isdigit() or int(length) > (MAX_IMPORT if importing else MAX_BODY):
             self.close_connection = True
             return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Too long"})
+        if importing and not (self._host_is_ours() and self._is_signed_in()):
+            self.close_connection = True  # before reading, because it may be large
+            return
         body = self.rfile.read(int(length))
-        if not self._host_is_ours() or not self._is_signed_in():
+        if not importing and not (self._host_is_ours() and self._is_signed_in()):
             return
         # A page from another site cannot add this header without asking, and this server never agrees.
         origin = self.headers.get("Origin")
         if not self.headers.get("X-Email-Sorter") or (origin and origin != f"http://{self.headers.get('Host')}"):
             return self._json(HTTPStatus.FORBIDDEN, {"error": "This did not come from the control panel"})
+        if importing:
+            return self._answer(lambda: self.server.panel.import_data(body))
         try:
             data = json.loads(body or b"{}")
             assert isinstance(data, dict)
@@ -645,15 +705,17 @@ class Handler(BaseHTTPRequestHandler):
             answer = question()
         except NotFound as e:
             return self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
-        except (cfg.ConfigError, MailError, ClassifyError) as e:
+        except MailLost as e:
+            return self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+        except (cfg.ConfigError, MailError, AIError) as e:
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
         except keyring.errors.KeyringError as e:
             return self._json(HTTPStatus.BAD_REQUEST, {"error": f"The password could not be saved on this PC: {e}"})
         except (KeyError, TypeError, ValueError):
             log.debug("Bad question", exc_info=True)
             return self._json(HTTPStatus.BAD_REQUEST, {"error": "That could not be understood"})
-        except (imaplib.IMAP4.error, OSError) as e:
-            return self._json(HTTPStatus.BAD_GATEWAY, {"error": f"Could not reach Gmail: {e}"})
+        except OSError as e:
+            return self._json(HTTPStatus.BAD_GATEWAY, {"error": f"That did not work: {e}"})
         except Exception:
             log.exception("The control panel ran into a problem")
             return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Something went wrong. The details are in the log."})

@@ -4,7 +4,8 @@ import pytest
 
 from email_sorter import unsubscribe as u
 from email_sorter.config import UnsubscribeConfig
-from email_sorter.mailbox import Message, SenderLine
+from email_sorter.contract import MailRefused, Message, SenderLine
+from email_sorter.modules import one_click
 
 ONE_CLICK = "List-Unsubscribe=One-Click"
 
@@ -19,26 +20,26 @@ def refuse(*_):
 
 def test_one_click_is_used_when_offered():
     seen = []
-    result = u.unsubscribe(mail("<mailto:u@shop.example>, <https://shop.example/u?a=1>", ONE_CLICK), "me@x.example", "pw",
+    result = u.unsubscribe(mail("<mailto:u@shop.example>, <https://shop.example/u?a=1>", ONE_CLICK), "me@x.example",
                            post=lambda url: seen.append(url) or 202, send=refuse)
     assert result.status == "done" and seen == ["https://shop.example/u?a=1"]
 
 
 def test_a_plain_link_is_never_posted_to():
-    result = u.unsubscribe(mail("<https://shop.example/u>"), "me@x.example", "pw", post=refuse, send=refuse)
+    result = u.unsubscribe(mail("<https://shop.example/u>"), "me@x.example", post=refuse, send=refuse)
     assert (result.status, result.detail) == ("manual", "https://shop.example/u")
 
 
 def test_mailto_is_used_when_one_click_fails():
     sent = []
     result = u.unsubscribe(mail("<https://shop.example/u>, <mailto:u@shop.example?subject=stop%20123>", ONE_CLICK),
-                           "me@x.example", "pw", post=lambda url: 302, send=lambda m, *_: sent.append(m))
+                           "me@x.example", post=lambda url: 302, send=lambda m, *_: sent.append(m))
     assert result.status == "done"
     assert (sent[0]["To"], sent[0]["Subject"]) == ("u@shop.example", "stop 123")
 
 
 def test_unverified_senders_get_no_answer():
-    assert u.unsubscribe(mail("<https://x.example/u>", ONE_CLICK, ok=False), "me", "pw", post=refuse, send=refuse).status == "failed"
+    assert u.unsubscribe(mail("<https://x.example/u>", ONE_CLICK, ok=False), "me", post=refuse, send=refuse).status == "failed"
 
 
 @pytest.mark.parametrize("target", ["mailto:a@b.example,c@d.example", "mailto:", "mailto:a@b.example%0ABcc:x@y.example"])
@@ -51,12 +52,12 @@ def test_mailto_must_be_one_plain_address(target):
 def test_links_into_the_home_network_are_refused(monkeypatch, ip):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", (ip, 443))])
     with pytest.raises(ValueError, match="public"):
-        u.one_click("https://router.example/reset")
+        one_click.request("https://router.example/reset")
 
 
 def test_plain_http_is_refused():
     with pytest.raises(ValueError):
-        u.one_click("http://shop.example/u")
+        one_click.request("http://shop.example/u")
 
 
 def test_organisation():
@@ -73,3 +74,22 @@ def test_counting_and_threshold():
     assert u.is_unread_sender(stats, UnsubscribeConfig())
     assert not u.is_unread_sender(stats, UnsubscribeConfig(max_read_rate=0.05))
     assert not u.is_unread_sender(stats, UnsubscribeConfig(min_emails=11))
+
+
+def test_a_site_that_refuses_is_not_worked_around():
+    result = u.unsubscribe(mail("<https://shop.example/u>, <mailto:u@shop.example>", ONE_CLICK), "me@x.example", post=lambda url: 429, send=refuse)
+    assert (result.status, result.detail) == ("manual", "https://shop.example/u")
+
+
+def test_without_permission_for_links_only_the_email_is_sent():
+    sent = []
+    both = mail("<https://shop.example/u>, <mailto:u@shop.example>", ONE_CLICK)
+    assert u.unsubscribe(both, "me@x.example", post=None, send=sent.append).status == "done" and len(sent) == 1
+    assert u.unsubscribe(mail("<https://shop.example/u>", ONE_CLICK), "me@x.example", post=None, send=refuse).status == "manual"
+
+
+def test_a_refusal_to_send_stops_the_rest():
+    def no(_):
+        raise MailRefused("sending limit")
+
+    assert u.unsubscribe(mail("<mailto:u@shop.example>"), "me@x.example", post=None, send=no).stop

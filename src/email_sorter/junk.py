@@ -1,38 +1,23 @@
-"""A look back at old junk mail, for fun. It reads a list of emails from the data folder and nothing else.
+"""A look back at old junk mail, for fun: numbers about the emails in a list of old promotions.
 
-The list is any CSV file there with the columns in COLUMNS. It is kept apart from the app's memory, so that neither the
-statistics nor the unsubscribe suggestions can be affected by it.
+The list is kept apart from the app's memory, so that neither the statistics nor the unsubscribe suggestions can be
+affected by it.
 """
 
 from __future__ import annotations
 
-import csv
 from collections import Counter, defaultdict
-from datetime import date, timedelta
-from pathlib import Path
+from datetime import timedelta
 
+from .contract import OldMail
 from .unsubscribe import PERSONAL_DOMAINS, organisation
 
-COLUMNS = {"message_id", "received", "sender", "sender_name"}
 SHARED = 5  # emails under the same name that two websites must each have sent to count as one sender
 MOST = 10  # rows in the list of senders
 
 
-def lists(folder: Path) -> list[Path]:
-    """The files that hold such a list. Only their first line is read, because the panel asks often."""
-    found = []
-    for path in sorted(folder.glob("*.csv")):
-        try:
-            with _open(path) as file:
-                if COLUMNS <= set(next(csv.reader(file), [])):
-                    found.append(path)
-        except (OSError, csv.Error):
-            continue  # not ours to complain about
-    return found
-
-
-def junk(folder: Path) -> dict:
-    mail = _read(lists(folder))
+def junk(rows: list[OldMail]) -> dict:
+    mail = sorted(((row.day, row.sender, row.name) for row in rows), key=lambda one: one[0])
     if not mail:
         return {"total": 0}
     days = Counter(day for day, _, _ in mail)
@@ -52,28 +37,6 @@ def junk(folder: Path) -> dict:
         "years": _years(mail, ranked),
         "top": [_describe(rows) for rows in ranked[:MOST]],
     }
-
-
-def _open(path: Path):
-    return open(path, encoding="utf-8-sig", errors="replace", newline="")
-
-
-def _read(paths: list[Path]) -> list[tuple[date, str, str]]:
-    """(day, address, name) of each email, oldest first. An email in two lists counts once, and broken lines are left out."""
-    seen, mail = set(), []
-    for path in paths:
-        with _open(path) as file:
-            for row in csv.DictReader(file):
-                try:
-                    day = date.fromisoformat((row["received"] or "")[:10])
-                except ValueError:
-                    continue
-                msgid, sender = row["message_id"], (row["sender"] or "").strip().lower()
-                if not sender or msgid and msgid in seen:
-                    continue
-                seen.add(msgid)
-                mail.append((day, sender, " ".join((row["sender_name"] or "").split())))
-    return sorted(mail, key=lambda one: one[0])
 
 
 def _site(address: str) -> str:

@@ -1,0 +1,73 @@
+# Email Sorter
+
+_Last updated: 2 January 2027_
+
+## Goal
+
+Keep a very full Gmail inbox usable without daily effort: every new email sorted by type and importance, and fewer emails
+from services that are not used. It should work for anyone, not only for its author.
+
+Out of scope: reading or writing mail in the app, deleting mail, and closing accounts.
+
+## Current state
+
+Version 0.7.0. Sorting on arrival or once a day, control panel, statistics, unsubscribing, all-time junk mail page, hosting in
+a container, modules with permissions, and export and import all work.
+
+Not tested with 0.7.0: a real Gmail account, real AI services, and updating a real installation from 0.6.0. The tests
+use made-up mail and servers, on Windows and Linux.
+
+## Where things are
+
+| Item | Location |
+| --- | --- |
+| Code | https://github.com/Haintrain/email-sorter |
+| Design and reasons | `docs/PLAN.md` |
+| Modules | `docs/MODULES.md` |
+| Running on a server | `docs/HOSTING.md` |
+| App data | `%LOCALAPPDATA%\email-sorter` on Windows, `~/.local/share/email-sorter` elsewhere, or the folder in `EMAIL_SORTER_HOME` |
+| Copies made before an upgrade or import | `backups` in the app data folder |
+
+## Decisions
+
+The reasons behind the design are in `docs/PLAN.md`. Since then:
+
+| Date | Decision | Reason |
+| --- | --- | --- |
+| 2 Jan 2027 | Gmail, each AI, one-click unsubscribing and the junk list are modules behind one layer | One can change, fail or go without the others |
+| 2 Jan 2027 | Nothing is allowed until the user says so, except what earlier settings already used | An update must not stop a working installation |
+| 2 Jan 2027 | After a refused Gmail sign-in, wait for the user. After a refusal by an AI, ask once a day at most | Repeating a refused request can get an account warned or blocked |
+| 2 Jan 2027 | At most 50 unsubscribes in 24 hours, 2 to 8 seconds apart | The same |
+| 2 Jan 2027 | Importing pauses sorting | The other computer may still be sorting the same mail |
+
+## Design summary
+
+Python with one required library (`keyring`). One background program sorts mail and serves the control panel on this computer
+only. Settings are a text file, memory is one SQLite file with numbered migrations, and passwords are in the system's
+credential store. Gmail is reached over IMAP with an app password.
+
+## Risks and unconfirmed points
+
+- Google could end app passwords. The mail module would then need Google's own sign-in.
+- Whether an AI program reports a refusal is read from its message, so a new wording could be taken for a passing fault.
+- Old mail cannot be restored from an export: it only holds what the app knows about mail.
+
+## Next steps
+
+1. Update an installation from 0.6.0, and watch a day of real sorting.
+2. The backlog: old mail is far too much to send to an AI one by one. Sort it by sender instead: archive everything old from
+   senders you unsubscribed from, after showing the counts.
+3. Notice senders that keep writing after an unsubscribe, and offer to filter them.
+
+Possible later:
+
+- Make the list of old junk mail from the app, and join or separate senders by hand.
+- Another mail provider, as a second `mail` module with a way to choose between them.
+- The control panel on a phone. It would need a real sign-in and HTTPS.
+- Automations through the panel's `/api`, with a key of their own.
+- A window of its own with a tray icon.
+
+## Open questions
+
+- Which licence should the repository have? It has none yet.
+- Should mail older than three weeks be archived regularly, or only when asked?

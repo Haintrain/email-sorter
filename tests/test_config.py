@@ -31,7 +31,7 @@ def test_importance_keeps_the_order_of_the_file():
     "section",
     ['[types]\nA = "x"', '[types]\nA = "x"\na = "y"', '[types]\nA = 1\nB = "x"', '[types]\n"A/" = "x"\nB = "x"',
      '[types]\n" A" = "x"\nB = "x"', '[importance]\nA = "x"\nB = "x"', "types = 3",
-     '[ai]\nbackend = "gpt"', '[ai]\nbackend = "endpoint"\nmodel = "m"', '[ai]\nbackend = "ollama"', "[ai]\nbatch_size = 0",
+     '[modules]\nallowed = "gmail"', "[unsubscribe]\ndaily_limit = -1", '[ai]\nbackend = "endpoint"\nmodel = "m"', '[ai]\nbackend = "ollama"', "[ai]\nbatch_size = 0",
      '[ai]\nbase_url = "https://x.example"'],
 )  # fmt: skip
 def test_settings_that_cannot_work_are_refused(section):

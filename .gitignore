@@ -5,6 +5,8 @@ __pycache__/
 config.toml
 *.csv
 *.db
+email-sorter-*.zip
+before-import-*.zip
 *.log
 *.log.*
 preferences.txt

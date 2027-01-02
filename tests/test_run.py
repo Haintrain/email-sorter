@@ -6,8 +6,9 @@ import pytest
 from email_sorter import run as r
 from email_sorter import state as st
 from email_sorter import unsubscribe as u
-from email_sorter.config import Categories, Config, RunConfig, UnsubscribeConfig, parse
-from email_sorter.mailbox import INBOX, Message, SenderLine
+from email_sorter.config import Categories, Config, ConfigError, ModulesConfig, RunConfig, UnsubscribeConfig, parse
+from email_sorter.contract import INBOX, Message, SenderLine
+from email_sorter.modules.gmail import search_text
 from email_sorter.state import State
 
 
@@ -20,6 +21,7 @@ class FakeBox:
         self.old = set(old)  # uids of mail from before the last 30 days
 
     def search(self, query):
+        query = search_text(query)
         if label := re.match(r'label:"(.+)"', query):
             return [m.uid for m in self.mails.values() if label.group(1) in m.labels]
         if query.startswith("in:sent"):
@@ -56,6 +58,9 @@ class FakeBox:
 
     def create_labels(self, names):
         pass
+
+    def send(self, message):
+        raise AssertionError("no mail is sent in tests")
 
     def add_labels(self, uid, names):
         self.mails[uid].labels |= set(names)
@@ -109,7 +114,7 @@ def test_archive_noise_only_touches_noise(state):
 
 def test_dry_run_changes_nothing(state):
     box = FakeBox([mail(1)])
-    r.run(box, state, config(), "pw", dry_run=True, ask=everything_is("Social", "3 Low"))
+    r.run(box, state, config(), dry_run=True, ask=everything_is("Social", "3 Low"))
     assert box.mails[1].labels == {INBOX} and not state.is_sorted(1001) and state.get_meta("last_success") is None
 
 
@@ -157,43 +162,43 @@ def test_mail_already_read_is_never_urgent(state):
 
 def test_review_mode_suggests_and_waits(state):
     box = FakeBox([mail(i) for i in range(1, 7)])
-    assert r.find_unused(box, state, config(), "pw") == 1
+    assert r.find_unused(box, state, config()) == 1
     assert state.sender("n@shop.example")["status"] == st.SUGGESTED
     assert r.SUGGESTED in box.mails[6].labels
-    assert r.find_unused(box, state, config(), "pw") == 0
+    assert r.find_unused(box, state, config()) == 0
 
 
 def test_senders_that_stopped_writing_are_not_suggested(state):
     box = FakeBox([mail(i) for i in range(1, 7)], old=range(1, 7))
-    assert r.find_unused(box, state, config(), "pw") == 0
+    assert r.find_unused(box, state, config()) == 0
     assert state.sender("n@shop.example") is None
 
 
 def test_suggestion_is_withdrawn_when_the_sender_stops_and_returns_when_they_resume(state):
     box = FakeBox([mail(i) for i in range(1, 7)] + [mail(i, "b@other.example") for i in range(11, 17)])
-    assert r.find_unused(box, state, config(), "pw") == 2
+    assert r.find_unused(box, state, config()) == 2
     box.old = set(range(1, 7))
-    assert r.find_unused(box, state, config(), "pw") == 0
+    assert r.find_unused(box, state, config()) == 0
     assert state.sender("n@shop.example") is None and r.SUGGESTED not in box.mails[6].labels
     assert state.sender("b@other.example")["status"] == st.SUGGESTED and r.SUGGESTED in box.mails[16].labels
     box.mails[20] = mail(20)
-    assert r.find_unused(box, state, config(), "pw") == 1
+    assert r.find_unused(box, state, config()) == 1
 
 
 def test_services_in_use_are_left_alone(state):
     box = FakeBox([mail(i) for i in range(1, 7)], used=["shop.example"])
-    assert r.find_unused(box, state, config(), "pw") == 0
+    assert r.find_unused(box, state, config()) == 0
     assert state.sender("n@shop.example")["status"] == st.IN_USE
 
 
 def test_do_it_label_unsubscribes_and_never_label_keeps(state, monkeypatch):
     asked = []
-    monkeypatch.setattr(r, "unsubscribe", lambda m, *_: asked.append(m.sender) or u.Result("done", "ok"))
+    monkeypatch.setattr(r, "unsubscribe", lambda m, *_, **__: asked.append(m.sender) or u.Result("done", "ok"))
     box = FakeBox([mail(1), mail(2), mail(3, "keep@y.example"), mail(4, "me@x.example")])
     for uid in (1, 2, 4):
         box.mails[uid].labels |= {r.DO_IT, r.SUGGESTED}
     box.mails[3].labels.add(r.NEVER)
-    r.apply_choices(box, state, config(), "pw")
+    r.apply_choices(box, state, config())
     assert asked == ["n@shop.example"]
     assert state.sender("n@shop.example")["status"] == st.UNSUBSCRIBED
     assert state.sender("keep@y.example")["status"] == st.KEEP
@@ -202,17 +207,17 @@ def test_do_it_label_unsubscribes_and_never_label_keeps(state, monkeypatch):
 
 def test_unsubscribing_skips_newer_mail_without_an_unsubscribe_header(state, monkeypatch):
     used = []
-    monkeypatch.setattr(r, "unsubscribe", lambda m, *_: used.append(m.uid) or u.Result("done", "ok"))
+    monkeypatch.setattr(r, "unsubscribe", lambda m, *_, **__: used.append(m.uid) or u.Result("done", "ok"))
     box = FakeBox([mail(1), mail(2), mail(3, unsubscribe="")])
-    assert r.unsubscribe_from(box, state, config(), "pw", "n@shop.example") == st.UNSUBSCRIBED
+    assert r.unsubscribe_from(box, state, config(), "n@shop.example") == st.UNSUBSCRIBED
     assert used == [2]
 
 
 def test_label_is_cleared_once_the_sender_is_dealt_with(state):
     box = FakeBox([mail(i) for i in range(1, 7)])
-    r.find_unused(box, state, config(), "pw")
+    r.find_unused(box, state, config())
     state.set_sender("n@shop.example", st.UNSUBSCRIBED)
-    r.find_unused(box, state, config(), "pw")
+    r.find_unused(box, state, config())
     assert r.SUGGESTED not in box.mails[6].labels
 
 
@@ -229,9 +234,9 @@ def test_archive_moves_only_old_inbox_mail_and_can_be_undone(monkeypatch):
 
 
 def test_auto_mode_unsubscribes(state, monkeypatch):
-    monkeypatch.setattr(r, "unsubscribe", lambda *_: u.Result("done", "ok"))
+    monkeypatch.setattr(r, "unsubscribe", lambda *_, **__: u.Result("done", "ok"))
     box = FakeBox([mail(i) for i in range(1, 7)])
-    r.find_unused(box, state, config(unsubscribe=UnsubscribeConfig(mode="auto")), "pw")
+    r.find_unused(box, state, config(unsubscribe=UnsubscribeConfig(mode="auto")))
     row = state.sender("n@shop.example")
     assert (row["status"], row["received"]) == (st.UNSUBSCRIBED, 6)
 
@@ -245,7 +250,7 @@ def test_runs_about_once_a_day(state):
 
 def test_example_settings_match_the_defaults():
     text = open("config.example.toml", encoding="utf-8").read()
-    assert parse(text) == Config(email="you@gmail.com")
+    assert parse(text) == Config(email="you@gmail.com", modules=ModulesConfig(["gmail"]))
 
 
 OWN = Categories({"Work": "w", "Rest": "r"}, {"Now": "n", "Soon": "s", "Junk": "j"})
@@ -342,3 +347,27 @@ def test_memory_from_an_older_version_gets_room_for_summaries(tmp_path):
     state.record_sorted(1, "a", "s", "Jobs", "2 Worth reading")  # a later change of label keeps it
     assert (state.verdict(1)["summary"], state.verdict(1)["importance"]) == ("Interview on Tuesday", "2 Worth reading")
     state.close()
+
+
+def test_unsubscribing_has_a_daily_limit_and_random_waits(state, monkeypatch):
+    waits = []
+    monkeypatch.setattr(r.time, "sleep", waits.append)
+    monkeypatch.setattr(r, "unsubscribe", lambda *_, **__: u.Result("done", "ok"))
+    settings = config(unsubscribe=UnsubscribeConfig(daily_limit=2))
+    box = FakeBox([mail(i, f"s{i}@shop.example") for i in range(1, 4)])
+    for m in box.mails.values():
+        m.labels.add(r.DO_IT)
+    r.apply_choices(box, state, settings)
+    assert [r.DO_IT in m.labels for m in box.mails.values()] == [False, False, True]  # the third waits for tomorrow
+    assert waits[0] == 0 and r.BETWEEN[0] - 1 < waits[1] <= r.BETWEEN[1]
+    with pytest.raises(ConfigError, match="tomorrow"):
+        r.unsubscribe_from(box, state, settings, "s3@shop.example")
+
+
+def test_when_the_provider_refuses_to_send_no_more_is_sent_that_day(state, monkeypatch):
+    monkeypatch.setattr(r.time, "sleep", lambda _: None)
+    monkeypatch.setattr(r, "unsubscribe", lambda *_, **__: u.Result("failed", "sending limit", stop=True))
+    box = FakeBox([mail(1), mail(2, "b@y.example")])
+    assert r.unsubscribe_from(box, state, config(), "n@shop.example") == st.FAILED
+    with pytest.raises(ConfigError):
+        r.unsubscribe_from(box, state, config(), "b@y.example")

@@ -1,4 +1,4 @@
-# Plan
+# Design
 
 ## Goal
 
@@ -41,6 +41,10 @@ once, steps 2 and 6 still happen, and the full run is done when it is due.
 | One sender in old junk mail | A website, and websites that share a sender name used at least 5 times on each | Works for anyone's mail without a list of companies, and follows a company that changed its name and address. Joining by hand can come later, in the data folder |
 | Unsubscribing | Suggest first, automatic as a setting | Unsubscribing cannot be undone from here |
 
+## Parts
+
+Pages and runs reach Gmail, the AIs and other outside services only through one layer. [MODULES.md](MODULES.md) explains it.
+
 ## Safety
 
 - Email text is written by strangers. The AI gets it with no way to run commands, read files or go online, and can only answer with a type, an importance
@@ -49,29 +53,9 @@ once, steps 2 and 6 still happen, and the full run is done when it is due.
 - The panel listens on 127.0.0.1. A browser gets in with a signed ticket that lasts a minute. Requests from other websites, and names pointed at
   this PC, are refused.
 - An API key is saved for one server in Windows Credential Manager. Changing the address does not send the old key along.
+- A module gets nothing until the user allows it, and never another module's key.
+- A refused sign-in is not repeated until the user acts, and a refusal by an AI is followed by one try a day.
 - Unsubscribe requests go out only if Gmail verified the sender, only over HTTPS, and never to addresses inside the home
   network. Redirects are not followed.
 
-## Stages
-
-- [x] **1. Working app:** sorting, learning, unsubscribe, schedule, tests.
-- [x] **2. First real run on the PC:** sorting, unsubscribing and the daily schedule in use on a real inbox.
-- [x] **Editable types and importance, and a choice of AI.**
-- [x] **Clearing the inbox:** `archive` moves mail older than a chosen age out of the inbox, and can undo it.
-- [x] **Sorting on arrival, hiding chosen labels, and hosting in a container.**
-- [x] **Control panel and statistics.**
-- [x] **All-time junk mail:** a page that looks back at a list of old promotions.
-- [ ] **3. The backlog:** old mail is far too much to send to an AI one by one. Sort it by sender instead: archive
-  everything old from senders you unsubscribed from, after showing the counts.
-- [ ] **4. Follow-up:** notice senders that keep writing after an unsubscribe and offer to filter them.
-
-## Possible later
-
-- **Old junk mail.** Make the list from the app, and join or separate senders by hand.
-- **Other mail providers.** Only `mailbox.py` and the unsubscribe email know Gmail. Another provider needs the same
-  methods as `Mailbox`: search, labels (or folders), stable message ids, read and unread, and `web_link` to open an email. The searches are written in Gmail's language, so that is where
-  most of the work is.
-- **A phone.** The pages fit a small screen already. They would need to be served from a place the phone can reach, with a real sign-in
-  and HTTPS instead of the ticket.
-- **Automations.** The pages talk to the app through `/api`, which could also serve other programs, with a key of their own.
-- **A window of its own** with a tray icon, around the same pages.
+What works now and what comes next are in [PROJECT.md](../PROJECT.md).

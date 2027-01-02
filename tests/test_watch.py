@@ -5,8 +5,7 @@ from test_run import FakeBox, everything_is, mail
 
 from email_sorter import config as cfg
 from email_sorter import watch as w
-from email_sorter.ai import ClassifyError, Reply
-from email_sorter.mailbox import INBOX
+from email_sorter.contract import INBOX, AIError, AIRefused, MailRefused, Reply
 from email_sorter.state import State
 
 
@@ -41,6 +40,11 @@ def state(tmp_path, monkeypatch):
     s.set_meta("last_success", str(time.time()))  # the daily run is done, unless a test says otherwise
     yield s
     s.close()
+
+
+@pytest.fixture(autouse=True)
+def exact_pauses(monkeypatch):
+    monkeypatch.setattr(w.random, "uniform", lambda low, high: low)
 
 
 def settings(extra=""):
@@ -115,7 +119,7 @@ def test_problems_are_retried_with_longer_pauses_and_then_forgotten(state):
 
     def ask(prompt, schema):
         if len(tries) == 3:
-            raise ClassifyError("limit reached")
+            raise AIError("limit reached")
         return everything_is("Jobs", "3 Low")(prompt, schema)
 
     seen = []
@@ -163,3 +167,32 @@ def test_showing_a_label_again_puts_its_mail_back(state):
 
     go(box, state, show)
     assert INBOX in box.mails[1].labels
+
+
+def test_after_a_refusal_the_ai_is_left_alone_until_the_user_asks(state):
+    box, asked = WatchedBox([mail(1)]), []
+
+    def ask(prompt, schema):
+        asked.append(prompt)
+        if len(asked) == 1:
+            raise AIRefused("usage limit reached")
+        return everything_is("Jobs", "3 Low")(prompt, schema)
+
+    seen = []
+    go(box, state, lambda: box.receive(mail(2)), lambda: (seen.append(len(asked)), state.ask("sort")), ask=ask)
+    assert seen == [1] and len(asked) == 2 and state.is_sorted(1001) and state.is_sorted(1002)
+
+
+def test_a_refused_sign_in_is_not_tried_again_by_itself(state):
+    box, tries = WatchedBox([mail(1)]), []
+
+    def connect(*_):
+        tries.append(1)
+        if len(tries) == 1:
+            raise MailRefused("wrong password")
+        return box
+
+    seen = []
+    again = lambda: (seen.append(len(tries)), state.set_meta("mail_refused", ""))  # what Sort now does
+    pauses = go(box, state, lambda: None, lambda: None, again, connect=connect)
+    assert pauses == [60] * 4 and seen == [1] and state.is_sorted(1001)

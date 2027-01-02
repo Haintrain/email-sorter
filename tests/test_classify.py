@@ -4,7 +4,7 @@ import pytest
 
 from email_sorter import classify as c
 from email_sorter.config import AIConfig, Categories
-from email_sorter.mailbox import Message
+from email_sorter.contract import Message
 
 
 def mail(i):

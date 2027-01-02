@@ -47,6 +47,8 @@ the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible AP
   address inside the home network. Redirects are not followed.
 - **The control panel is closed to everyone else.** It listens on this PC only, and lets in only a browser that the app opened.
   Requests from other websites are refused. Subjects and sender names are only ever shown as text, never as part of the page.
+- **It takes no for an answer.** If Gmail refuses the sign-in, the app waits for you. If an AI refuses, such as at a usage limit, new mail
+  waits for the next daily run or for *Sort now*.
 - **Interrupted runs are safe to repeat.** Progress is saved email by email in SQLite, and a missed day is caught up.
 - **It learns from you.** Labels you change in Gmail become examples for the next run.
 
@@ -59,10 +61,26 @@ the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible AP
 | `stats.py` | the statistics |
 | `junk.py` | the look back at old junk mail |
 | `classify.py` | the prompt, and checking the answers |
-| `ai.py` | the ways to reach an AI |
-| `mailbox.py` | Gmail over IMAP: search, labels, parsing |
+| `modules/` | Gmail, each AI, one-click unsubscribing and the junk list: one file each |
+| `layer.py`, `contract.py` | the only way between the app and its modules, and the formats they share |
 | `unsubscribe.py` | finding unused senders and unsubscribing |
 | `state.py`, `config.py`, `cli.py` | memory between runs, settings and password, commands |
+| `backup.py` | export and import |
+
+### Modules
+
+Every connection to the outside is a module, and the app reaches it only through the layer:
+
+```python
+ask = layer.ask_ai(config)      # stops with an explanation if the AI is off, missing or not allowed
+reply = ask(prompt, schema)
+```
+
+- **To add one,** put a file in `modules/`. It is found by itself, and appears in the control panel.
+- **To remove one,** delete its file. What it brought in stays, and everything else keeps working.
+- **The rules:** it gets nothing until you allow it, never sees another module's key, and stops when a service says no.
+
+[docs/MODULES.md](docs/MODULES.md) has the details and a complete example.
 
 ## Set it up (Windows, about 5 minutes)
 
@@ -77,7 +95,8 @@ You need [Python](https://www.python.org/downloads/) 3.11 or newer, and one AI f
 After that, Email Sorter is in your Start menu. It starts when you sign in to Windows and runs in the background. If
 the PC was off for days, it catches up on the last 14 days, up to 200 emails a day.
 
-To update, replace the files (or `git pull`) and double-click **Install** again. Your settings stay. **Uninstall** stops it and removes it from
+To update, replace the files (or `git pull`) and double-click **Install** again. Your settings stay, and the app's memory is copied
+to the `backups` folder next to it before an update changes it. **Uninstall** stops it and removes it from
 the Start menu.
 
 ## The control panel
@@ -90,7 +109,8 @@ the Start menu.
 - **All-time junk mail:** a look back at [old promotions](#all-time-junk-mail), if you have a list of them.
 - **How mail is sorted:** types, importance levels, what to hide, and rules in your own words. Renaming one renames its Gmail label too.
 - **Activity:** what was sorted, tokens used, and any problems. *Pause* and *Sort now* are always at the bottom left.
-- **Settings:** once a day or as mail arrives, the daily token limit, the AI and the Gmail sign-in.
+- **Settings:** once a day or as mail arrives, the daily token limit, the AI, the Gmail sign-in, [what each part may do](#what-each-part-may-do),
+  and [export and import](#move-to-another-computer).
 
 ![Statistics: emails per week, share opened, and typical time to open](docs/panel-statistics.png)
 
@@ -148,6 +168,21 @@ Mail with any of the hidden types or importance levels leaves the inbox when it 
 Gmail to see it, and it still shows up in search. `Act now` mail always stays in the inbox. If you move an email back, it
 stays there. Untick *Hide* and its mail comes back.
 
+## What each part may do
+
+*Settings* lists every connection, what it gets and where that goes. Nothing is allowed until you say so, and *Take back* ends
+it at any time. Connecting Gmail allows the mailbox, saving an AI allows that AI, and the rest asks when it is first needed.
+
+If you update from a version before 0.7, what you already used stays allowed.
+
+## Move to another computer
+
+*Export* under *Settings* saves your settings, your rules and what the app learned in one file. *Import* on the other computer
+puts them there. Passwords and keys are not in the file, so connect Gmail and your AI again. Sorting is paused after an import:
+uninstall the app on the old computer, then press *Resume*. Importing keeps a copy of what was there before.
+
+The file names who writes to you, so keep it private.
+
 ## Choose your AI
 
 Choose under *Settings* at any time. Your choice is tried on a made-up email, and saved only if that works.
@@ -160,6 +195,7 @@ Choose under *Settings* at any time. Your choice is tried on a made-up email, an
 | A Claude API key | Nothing else |
 | A model in Ollama | Ollama running, and the model already downloaded |
 | A model in LM Studio, Jan or another app | The app's local server turned on |
+| No AI | Nothing. New mail, unsubscribe suggestions and statistics work, but nothing is sorted |
 
 **About desktop apps:** the Claude and ChatGPT desktop apps cannot take work from another program. Their command lines can,
 and use the same plan. Apps for local models, such as LM Studio, can be used directly.
@@ -206,6 +242,9 @@ email-sorter watch           stay running and sort mail as it arrives
 email-sorter hide ...        keep some types or importance levels out of the inbox (--undo puts mail back)
 email-sorter tell "..."      say how to sort something, in your own words
 email-sorter ai              choose which AI does the sorting (--test tries the current one)
+email-sorter allow           show what each part may do (a name allows it, --undo takes it back)
+email-sorter export FILE     save settings and memory in one file, without passwords
+email-sorter import FILE     replace settings and memory with an exported file
 email-sorter edit            change the types, importance levels and other settings
 email-sorter review          go through the unsubscribe suggestions one by one
 email-sorter archive --days 21   move older mail out of the inbox (--dry-run counts, --undo puts it back)
@@ -223,6 +262,7 @@ What you `tell` it is in
 - **Unsubscribing waits for your yes.** `mode = "auto"` under `[unsubscribe]` removes that step.
 - It unsubscribes by the sender's one-click link, or by sending their unsubscribe address an email from you. If a sender
   offers only a web page, *Unsubscribe* lists the link for you to open.
+- It unsubscribes from at most 50 senders in 24 hours, one at a time with a few seconds in between. `daily_limit` changes that.
 - "Never open" means Gmail still shows the emails as unread. Emails you only read in the notification count as unopened.
 - It does not close accounts.
 
@@ -242,4 +282,8 @@ pip install -e ".[api,dev]"
 pytest
 ```
 
-The design and what comes next are in [docs/PLAN.md](docs/PLAN.md).
+Run `python tests/demo.py` to try the control panel with made-up mail. To package the app, `docker build -t email-sorter .` makes the container.
+On Windows there is nothing to package: **Install** sets it up from this folder.
+
+[PROJECT.md](PROJECT.md) has the current state and what comes next, [docs/PLAN.md](docs/PLAN.md) the design, and
+[docs/MODULES.md](docs/MODULES.md) how to add a connection.
