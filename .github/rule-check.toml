@@ -1,0 +1,7 @@
+# Exceptions to Rule Check for this project.
+
+[[allow]]
+rule = "full-path"
+file = "compose.yaml"
+text = "/home/sorter"
+reason = "The home folder inside the container, the same on every computer"

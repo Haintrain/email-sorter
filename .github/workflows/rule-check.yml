@@ -1,0 +1,11 @@
+# Looks for broken rules that a script can spot for certain. What it checks, and what to do when it fails:
+# https://github.com/Haintrain/projects-main#check-the-rules-automatically
+name: Rule Check
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+jobs:
+  rules:
+    uses: Haintrain/projects-main/.github/workflows/rule-check.yml@5880a45ee4cf945ff5b8e118738cd938432966ea # v1.0.0
