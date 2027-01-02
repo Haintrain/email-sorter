@@ -8,7 +8,8 @@ emails arriving from services that are not used. It should run by itself, on the
 
 ## How a run works
 
-1. Something starts it, such as a schedule. If a full run is not due yet, it only does step 2, so a failed run is retried the same day and a missed day is caught up.
+1. Something starts it, such as a schedule. While sorting is paused, it stops here. If a full run is not due yet, it only does step 2. A failed run
+   stays due, so it is retried the same day and a missed day is caught up. The retry leaves out an AI that refused.
 2. It learns from labels you changed since the last run, and clears "Act now" from mail you have read.
 3. It reads inbox mail from the last 14 days that it has not sorted, without marking it as read.
 4. The chosen AI sorts it in batches of 25. Answers outside the lists in the settings are dropped and retried next time.

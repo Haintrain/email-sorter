@@ -76,7 +76,7 @@ class RunConfig:
 
 @dataclass
 class WatchConfig:
-    """For the app that stays running, with or without the control panel."""
+    """For the app that stays running. `email-sorter run` also follows daily_tokens."""
 
     on_arrival: bool = True  # False sorts once a day, which uses fewer tokens
     every_minutes: float = 1

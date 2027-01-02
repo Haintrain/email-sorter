@@ -14,7 +14,7 @@ archive_noise = false         # true keeps the last importance level ("4 Noise")
 hide = []                     # keep more out of the inbox, such as ["3 Low", "Promotions"]. It stays under its label
 read_clears_urgent = true     # "1 Act now" becomes "2 Worth reading" once you have read the email
 
-[watch]                       # for the app that stays running
+[watch]                       # for the app that stays running. `email-sorter run` also follows daily_tokens
 on_arrival = true             # false sorts once a day, which uses fewer tokens
 every_minutes = 1             # how often to look. Higher sorts more emails per question, which uses fewer tokens
 daily_tokens = 100000         # after this many in 24 hours, only the daily run goes ahead. 0 means no limit
