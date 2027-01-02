@@ -7,5 +7,15 @@ on:
 permissions:
   contents: read
 jobs:
+  # Removes the line that Claude's project threads add to the description. Only this job can change anything.
+  remove-credit:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: Haintrain/projects-main/.github/workflows/remove-credit.yml@a44c1fba5c6f4a37babf863a9bbaa2ce9734aaa3 # v1.1.0
   rules:
-    uses: Haintrain/projects-main/.github/workflows/rule-check.yml@5880a45ee4cf945ff5b8e118738cd938432966ea # v1.0.0
+    needs: remove-credit
+    if: ${{ !cancelled() }}
+    uses: Haintrain/projects-main/.github/workflows/rule-check.yml@a44c1fba5c6f4a37babf863a9bbaa2ce9734aaa3 # v1.1.0
+    with:
+      line-gone: ${{ needs.remove-credit.outputs.line-gone }}
