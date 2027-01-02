@@ -7,7 +7,7 @@ email = "you@gmail.com"
 about_me = ""
 
 [run]
-min_hours_between_runs = 20   # the scheduled task fires often; this keeps it to about once a day
+min_hours_between_runs = 20   # hours from one full run to the next. See "Scheduled runs" in README.md
 lookback_days = 14            # how far back to look for unsorted inbox mail
 max_emails = 200              # most emails to sort in one run, newest first
 archive_noise = false         # true keeps the last importance level ("4 Noise") out of the inbox

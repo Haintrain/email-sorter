@@ -19,7 +19,7 @@ message from the Start menu for the folder. Tried on Windows with a taken port a
 
 Not tested with 0.7.0: a real Gmail account, real AI services, and updating a real installation from 0.6.0. The tests
 use made-up mail and servers, on Windows and Linux. Also not tested: setting `EMAIL_SORTER_HOME` or `EMAIL_SORTER_PORT` for the
-installed Windows task, and moving the data folder by the steps in the README.
+installed Windows task, moving the data folder by the steps in the README, and `email-sorter run` from a real host's schedule.
 
 ## Where things are
 
@@ -28,6 +28,7 @@ installed Windows task, and moving the data folder by the steps in the README.
 | Code | https://github.com/Haintrain/email-sorter |
 | Design and reasons | `docs/PLAN.md` |
 | Modules | `docs/MODULES.md` |
+| What runs by itself, and when | "Scheduled runs" in `README.md` |
 | Running on a server | `docs/HOSTING.md` |
 | App data | `%LOCALAPPDATA%\email-sorter` on Windows, `~/.local/share/email-sorter` elsewhere, or the folder in `EMAIL_SORTER_HOME` |
 | Copies made before an upgrade or import | `backups` in the app data folder |
@@ -44,6 +45,7 @@ The reasons behind the design are in `docs/PLAN.md`. Since then:
 | 2 Jan 2027 | After a refused Gmail sign-in, wait for the user. After a refusal by an AI, ask once a day at most | Repeating a refused request can get an account warned or blocked |
 | 2 Jan 2027 | At most 50 unsubscribes in 24 hours, 2 to 8 seconds apart | The same |
 | 2 Jan 2027 | Importing pauses sorting | The other computer may still be sorting the same mail |
+| 2 Jan 2027 | Windows Task Scheduler is used only so that nothing has to be hosted. It wakes the app, and the app decides from its own settings whether a run is due | A server, a container or a cloud schedule can take over with one command |
 | 2 Jan 2027 | MIT licence | Short and widely known. Others can reuse the code if they keep the copyright notice |
 | 2 Jan 2027 | Each pull request runs Rule Check from `projects-main`, at a fixed version. Dependabot offers new ones monthly | It finds full paths, AI credit, missing files and broken links. A mistake in a newer version cannot break this project |
 
@@ -77,3 +79,7 @@ Possible later:
 ## Open questions
 
 - Should mail older than three weeks be archived regularly, or only when asked?
+- Should there be `email-sorter pause` and `resume` commands? Only the control panel has those buttons, so a server whose memory was copied or
+  imported while paused cannot be started again from there.
+- Should `email-sorter run` also respect the pause and `daily_tokens`? Now only the app that stays running respects the pause, and the limit
+  only holds back sorting on arrival, never a full run.

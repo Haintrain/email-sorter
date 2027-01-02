@@ -12,6 +12,7 @@ so there are no commands to learn. It can also [run on a server](docs/HOSTING.md
 - **Your AI.** Use a Claude or ChatGPT plan, an API key for almost any service, or a model on your own PC.
   [See the choices](#choose-your-ai).
 - **Your pace.** Sort once a day for the fewest tokens, or [as mail arrives](#sort-mail-as-it-arrives), with a daily limit.
+  [See what runs by itself, and when](#scheduled-runs).
 - **A quieter inbox.** [Hide the types you choose](#hide-mail-until-you-want-it) until you want to see them.
 - **New mail at a glance.** The [control panel](#the-control-panel) lists what you have not opened yet, most important
   first, with a one-line summary of each, so you often need not open it.
@@ -92,7 +93,7 @@ You need [Python](https://www.python.org/downloads/) 3.11 or newer, and one AI f
 3. The control panel opens and takes you through the rest: connect Gmail, choose an AI, say what matters to you, and see a
    preview. Nothing changes in Gmail until you press *Start sorting*.
 
-After that, Email Sorter is in your Start menu. It starts when you sign in to Windows and runs in the background. If
+After that, Email Sorter is in your Start menu and [runs by itself](#scheduled-runs) in the background. If
 the PC was off for days, it catches up on the last 14 days, up to 200 emails a day.
 
 To update, replace the files (or `git pull`) and double-click **Install** again. Your settings stay, and the app's memory is copied
@@ -143,8 +144,8 @@ mail providers, such as Gmail, stay separate. Companies that send from the websi
 
 ## Sort mail as it arrives
 
-This is how it starts out. New mail gets its labels within a minute or two. It picks up again by itself after sleep or a lost connection, and
-still does a full run once a day. Under *Settings* in the control panel you can change it to once a day only.
+This is how it starts out. It picks up again by itself after sleep or a lost connection. [Scheduled runs](#scheduled-runs) has the times, and how
+to change it to once a day only.
 
 **It uses more tokens**, because every question to the AI repeats the instructions:
 
@@ -159,6 +160,23 @@ more emails per question, which costs less.
 
 To have mail sorted while your PC is off, [run it on a server](docs/HOSTING.md). It works with any of the AIs below except
 a ChatGPT plan.
+
+## Scheduled runs
+
+Waking the app and deciding whether to sort are separate. Something outside starts the app. The app then checks its own settings and when it
+last ran.
+
+| What runs | Default time | Set up in | Change, pause or remove it | Last run or problem |
+|---|---|---|---|---|
+| **Daily full run:** sorts everything new, learns from labels you changed, and suggests senders to unsubscribe from | 20 hours after the last one finished, so about once a day. A missed or failed run is caught up | The app, as `min_hours_between_runs` under `[run]` | Change it with the [command](#commands) `email-sorter edit`. *Pause* in the control panel stops it until you press *Resume* | *Activity* in the control panel, or `email-sorter status` |
+| **Sorting as mail arrives** | On. Looks for new mail about every minute | The app, as `on_arrival` and `every_minutes` under `[watch]` | *Settings* in the control panel turns it on or off. Change the minutes with `email-sorter edit`. *Pause* stops it too | The same |
+| **Starting the app on Windows,** which does nothing if it is already running | A minute after you sign in, then every hour | Windows Task Scheduler, as `Email Sorter`, made by **Install** | Leave it as it is, and use *Pause* to stop sorting. **Uninstall** removes it | `email-sorter.log` in the [data folder](#change-the-data-folder-or-the-port) |
+| **On a server, all the time,** instead of on a PC | The same as the first two rows | The container, with the command `email-sorter watch`. [How to set it up](docs/HOSTING.md) | Change `config.toml` and restart the container. Stop the container to pause it, and delete it to remove it | `email-sorter status` in the container, or the host's log |
+| **On a server, on a schedule,** instead of on a PC | You choose, such as every hour | The host's own schedule, with the command `email-sorter run`. [How to set it up](docs/HOSTING.md#on-a-schedule-instead) | Change, pause or remove it at the host. *Pause* in the control panel does not stop `email-sorter run` | The same |
+
+- **Installing again or updating** keeps your settings and the pause. It makes the Windows task again, so a change made in Task Scheduler is lost.
+- **While paused,** the app still looks at which emails you opened, for the statistics. It sorts nothing until you press *Resume* or *Sort now*.
+- **While it stays running,** it also checks for labels you changed and mail you have read every 15 minutes. That uses no AI, and the time is fixed.
 
 ## Hide mail until you want it
 
