@@ -54,7 +54,7 @@ Pages and runs reach Gmail, the AIs and other outside services only through one 
   this PC, are refused.
 - An API key is saved for one server in Windows Credential Manager. Changing the address does not send the old key along.
 - A module gets nothing until the user allows it, and never another module's key.
-- A refused sign-in is not repeated until the user acts, and a refusal by an AI is followed by one try a day.
+- A refused sign-in is not repeated until the user acts or `app` or `watch` is started again. After a refusal by an AI, the next try is the next daily run.
 - Unsubscribe requests go out only if Gmail verified the sender, only over HTTPS, and never to addresses inside the home
   network. Redirects are not followed.
 

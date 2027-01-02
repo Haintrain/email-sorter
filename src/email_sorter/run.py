@@ -356,6 +356,6 @@ def run(box: MailBox, state: State, config: Config, *, dry_run: bool = False, as
 
 
 def note_refusal(state: State, error: AIRefused) -> None:
-    """The AI's service said no. New mail now waits for the daily run, so it is asked once a day at most."""
+    """The AI's service said no. New mail now waits for the next daily run, so it is not asked again and again."""
     log.warning("%s. The AI is left alone until the next daily run, or until you use Sort now or: email-sorter run --force", error)
     state.set_meta("ai_refused", str(error))
