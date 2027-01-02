@@ -8,6 +8,7 @@ from contextlib import closing
 import pytest
 from demo import ADDRESS, DemoBox, demo_ai, write_junk
 
+from email_sorter import cli
 from email_sorter import config as cfg
 from email_sorter import panel as p
 from email_sorter import stats
@@ -297,3 +298,13 @@ def test_export_and_import(browser, home):
     assert browser.get("status")["email"] == ADDRESS and browser.get("status")["paused"]
     browser.cookie = ""
     assert browser.send("GET", "/api/export")[0] == 401
+
+
+def test_activity_and_status_show_what_was_sorted(browser, capsys):
+    with closing(memory()) as state:
+        for i in range(70):
+            state.record_sorted(i + 1, "a@x.example", f"Subject {i + 1}", "Jobs", "3 Low")
+    recent = browser.get("activity")["recent"]
+    assert [row["subject"] for row in recent] == [f"Subject {i}" for i in range(70, 10, -1)]
+    assert set(recent[0]) == {"msgid", "sender", "subject", "type", "importance", "at", "summary"} and recent[0]["msgid"] == "70"
+    assert cli.main(["status"]) == 0 and "Emails sorted: 70\n" in capsys.readouterr().out

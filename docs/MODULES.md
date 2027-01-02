@@ -69,6 +69,34 @@ def connect(settings: AISettings) -> Ask:
 Delete its file and its tests. What it already brought in stays. If the settings still name it, sorting stops with an
 explanation until another AI is chosen, and everything else goes on.
 
+## Connecting a frontend
+
+A frontend is anything a person uses the app through. Now these are the control panel (`panel.py`) and the commands (`cli.py`).
+A new one is one more file in `src/email_sorter/` that calls the app's own functions:
+
+| For | Use |
+|---|---|
+| What the app remembers, such as sorted emails, suggestions and the pause | `open_state()` in `state.py`, and the methods of the `State` it gives |
+| Settings | `config.py` |
+| Sorting, unsubscribing and archiving | `run.py` |
+| Statistics, export and import | `stats.py`, `backup.py` |
+| Gmail, the AI or any other module | `layer.py` |
+
+```python
+from contextlib import closing
+
+from .state import open_state
+
+with closing(open_state()) as state:
+    print(state.count_sorted(), [row["subject"] for row in state.recent(5)])
+```
+
+1. Write the file. If a function is missing, add it to the app's file, such as a method of `State`, and not to the frontend.
+2. Give it a way to start, such as a command in `cli.py`.
+3. Run the tests. `tests/test_layer.py` fails if it opens the database, runs SQL or imports a module.
+
+A program outside the app cannot connect yet: the panel's `/api` only answers a browser that the app opened.
+
 ## Rules
 
 - Import `contract.py`, shared helpers that start with `_`, and libraries. Nothing else from the app, and no other module.

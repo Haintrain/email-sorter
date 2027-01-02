@@ -17,14 +17,10 @@ from . import config as cfg
 from . import state as st
 from .contract import AIError, MailError, MailRefused, is_local
 from .run import archive_old, full_run_due, is_due, over_limit, run, tidy, unhide, unsubscribe_from
-from .state import State
+from .state import open_state
 from .watch import watch
 
 log = logging.getLogger("email_sorter")
-
-
-def open_state() -> State:
-    return State(cfg.data_dir() / "state.db")
 
 
 def start_logging() -> None:
@@ -344,7 +340,7 @@ def cmd_status(args) -> int:
         print("Last problem:", state.get_meta("last_error"))
     if state.get_meta("ai_refused"):
         print("The AI refused, and is asked again at the next daily run:", state.get_meta("ai_refused"))
-    print("Emails sorted:", state.db.execute("SELECT count(*) FROM sorted").fetchone()[0])
+    print("Emails sorted:", state.count_sorted())
     for days, label in ((1, "24 hours"), (30, "30 days")):
         emails, tokens = state.usage(days)
         average = f", about {tokens // emails:,} per email" if emails else ""
