@@ -21,12 +21,14 @@ Run it in **one place only**, or each place will pay for sorting the same mail. 
 
 Set the secrets in your host's own secret settings. Never put them in `config.toml`, the image or the repository.
 
-Without a disk at `/data` the app still works, because labels are in Gmail, but at every restart it forgets your corrections, your
-answers about unsubscribing, and:
+Without a disk at `/data` the app still works, because labels are in Gmail, but it forgets everything else each time it
+starts:
 
+- your corrections, what you told it with `email-sorter tell`, and your answers about unsubscribing
 - a pause, so sorting starts again
-- that your AI refused, so it is asked again
-- your token count, so the daily limit starts from zero
+- when it last ran, so it does a full run
+- that Gmail or your AI refused, so it tries again
+- the tokens used and the unsubscribe requests sent, so both daily limits start from zero
 
 The image runs as user 1000, which needs to be able to write there.
 
@@ -92,9 +94,8 @@ folder in `EMAIL_SORTER_HOME`.
 - **To sort more often,** lower `min_hours_between_runs`. Once `daily_tokens` is used up, or after
   your AI refuses, such as at a usage limit, only one full run a day goes ahead. This needs the disk. `run --force` does not wait.
 - **While paused** with `email-sorter pause`, it stops straight away. `run --force` still sorts once.
-- **Without a disk** every start is a full run, because it does not know when it last ran. It also forgets a pause, the tokens used, and that
-  Gmail or your AI refused. Woken every hour, it would repeat a refused request every hour, which can get an account warned or
-  blocked. So give it a disk if it runs more than once a day.
+- **Without a disk** every start is a full run, and [much is forgotten](#what-to-give-it) in between. Woken every hour, it would repeat a
+  refused request every hour, which can get an account warned or blocked. So give it a disk if it runs more than once a day.
 - **If Gmail refuses the sign-in,** it does not try again by itself. Correct the password, then run `email-sorter run --force` once.
 
 ## What changes for your privacy

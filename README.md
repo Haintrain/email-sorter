@@ -48,7 +48,7 @@ the sorting is done by Claude, ChatGPT, any service with an OpenAI-compatible AP
   address inside the home network. Redirects are not followed.
 - **The control panel is closed to everyone else.** It listens on this PC only, and lets in only a browser that the app opened.
   Requests from other websites are refused. Subjects and sender names are only ever shown as text, never as part of the page.
-- **It takes no for an answer.** If Gmail refuses the sign-in, the app waits for you. If an AI refuses, such as at a usage limit, new mail
+- **It takes no for an answer.** If Gmail refuses the sign-in, the app waits for you, and tries once when it is started again. If an AI refuses, such as at a usage limit, new mail
   waits for the next daily run, or until you press *Sort now* or use `email-sorter run --force`.
 - **Interrupted runs are safe to repeat.** Progress is saved email by email in SQLite, and a missed day is caught up.
 - **It learns from you.** Labels you change in Gmail become examples for the next run.
