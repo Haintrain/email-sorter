@@ -193,7 +193,8 @@ def cmd_run(args) -> int:
         config = cfg.load()
         full = asked or full_run_due(state, config)
         if not full and is_due(state, config.run.min_hours_between_runs):
-            log.info("Daily token limit reached, so new emails wait for the daily run")
+            why = "The AI refused earlier" if state.get_meta("ai_refused") else "Daily token limit reached"
+            log.info("%s, so new emails wait for the daily run", why)
         refused = state.get_meta("mail_refused")
         if refused and not asked:
             raise MailError(f"{refused}\nTo try again: email-sorter run --force")

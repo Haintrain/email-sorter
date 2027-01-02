@@ -8,6 +8,7 @@ from test_run import FakeBox, everything_is, mail
 
 from email_sorter import cli, layer
 from email_sorter import config as cfg
+from email_sorter.contract import AIRefused
 
 HOUR = 3600
 
@@ -86,3 +87,20 @@ def test_under_the_daily_tokens_it_runs_as_often_as_set(host, monkeypatch):
     settings(monkeypatch, "[run]\nmin_hours_between_runs = 1\n[watch]\ndaily_tokens = 1000\n")
     last_run(state, 2)
     assert cli.main(["run"]) == 0 and state.is_sorted(1001)
+
+
+def test_after_a_refusal_the_ai_is_asked_once_a_day_however_often_it_runs(host, monkeypatch):
+    state, _ = host
+    settings(monkeypatch, "[run]\nmin_hours_between_runs = 1\n")
+    asked = []
+
+    def refuse(prompt, schema):
+        asked.append(1)
+        raise AIRefused("usage limit reached")
+
+    monkeypatch.setattr(layer, "ask_ai", lambda config: refuse)
+    assert cli.main(["run"]) == 0 and len(asked) == 1
+    last_run(state, 2)
+    assert cli.main(["run"]) == 0 and len(asked) == 1
+    last_run(state, 21)
+    assert cli.main(["run"]) == 0 and len(asked) == 2

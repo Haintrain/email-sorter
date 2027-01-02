@@ -46,9 +46,10 @@ def over_limit(state: State, config: Config) -> bool:
 
 
 def full_run_due(state: State, config: Config) -> bool:
-    """Past the daily token limit, only the daily run goes ahead, however often the settings ask for a full run."""
+    """Past the daily token limit or after the AI refused, only the daily run goes ahead, however often the settings ask."""
     hours = config.run.min_hours_between_runs
-    return is_due(state, max(hours, DAILY_HOURS) if over_limit(state, config) else hours)
+    once_a_day = over_limit(state, config) or state.get_meta("ai_refused")
+    return is_due(state, max(hours, DAILY_HOURS) if once_a_day else hours)
 
 
 def labels_to_verdict(labels: set[str], categories: Categories) -> tuple[str, str] | None:

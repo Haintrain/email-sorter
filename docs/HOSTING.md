@@ -83,7 +83,8 @@ folder in `EMAIL_SORTER_HOME`.
 
 - **When a full run is due,** it sorts what is new and stops. Otherwise it only connects to Gmail to learn from labels you changed and
   tidy mail you have read, which uses no AI. So the host can wake it every hour.
-- **To sort more often,** lower `min_hours_between_runs`. Once `daily_tokens` is used up, only one run a day goes ahead.
+- **To sort more often,** lower `min_hours_between_runs`. Once `daily_tokens` is used up, or after
+  your AI refuses, such as at a usage limit, only one full run a day goes ahead. `run --force` does not wait.
 - **While paused** with `email-sorter pause`, it stops straight away. `run --force` still sorts once.
 - **Without a disk** it does not know when it last ran, so every start is a full run. It also forgets a pause and a refused
   sign-in, and would sign in again each time, so give it a disk if it runs often.
