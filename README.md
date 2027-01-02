@@ -125,7 +125,7 @@ To try the panel with made-up mail: `pip install -e .`, then `python tests/demo.
 ### All-time junk mail
 
 Just for fun: the worst senders ever, emails per year, the worst day, and the longest run of days with junk. The page appears when there is
-a list in `%LOCALAPPDATA%\email-sorter`, next to the settings. The app does not make this list. It can be any CSV file with these
+a list in the [data folder](#change-the-data-folder-or-the-port), next to the settings. The app does not make this list. It can be any CSV file with these
 columns, one line per email:
 
 ```
@@ -182,6 +182,26 @@ puts them there. Passwords and keys are not in the file, so connect Gmail and yo
 uninstall the app on the old computer, then press *Resume*. Importing keeps a copy of what was there before.
 
 The file names who writes to you, so keep it private.
+
+## Change the data folder or the port
+
+The settings, the app's memory, its log and the `backups` folder are all in one data folder. Most people never need to change it or the port.
+Both are environment variables, not lines in the settings file:
+
+| Variable | What it sets | Without it |
+|---|---|---|
+| `EMAIL_SORTER_HOME` | The data folder, as a full path | `%LOCALAPPDATA%\email-sorter`, or `~/.local/share/email-sorter` on Linux and macOS |
+| `EMAIL_SORTER_PORT` | The port, a number that the control panel's address uses on this PC. Change it if another program has the same one | `47615` |
+
+1. In the Start menu, search for *environment variables* and open *Edit environment variables for your account*.
+2. Press *New*, and type the name and the value.
+3. Sign out of Windows and back in, so that the app restarts with the new value.
+
+A new data folder starts empty. To keep what you have, first run **Uninstall** and copy everything from the old folder to the new
+one. Then follow the steps above, and run **Install**.
+
+If the app cannot use the folder or the port, opening it from the Start menu shows a message. The reason is also in
+`email-sorter.log` in the data folder, unless that folder is the problem.
 
 ## Choose your AI
 
@@ -251,7 +271,7 @@ email-sorter archive --days 21   move older mail out of the inbox (--dry-run cou
 email-sorter status          last run, last problem, tokens used, totals
 ```
 
-Settings are in `%LOCALAPPDATA%\email-sorter\config.toml`. [config.example.toml](config.example.toml) lists them all.
+Settings are in `config.toml` in the [data folder](#change-the-data-folder-or-the-port). [config.example.toml](config.example.toml) lists them all.
 What you `tell` it is in
 `preferences.txt` next to them, one line each. 
 

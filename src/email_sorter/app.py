@@ -48,7 +48,7 @@ def serve(*, connect=None, ask=None, port: int | None = None) -> int:
         if is_running():
             log.info("The app is already running")
             return 0
-        raise cfg.ConfigError(f"Port {panel.port()} is in use by another program. Set EMAIL_SORTER_PORT to another one. ({e})") from e
+        raise cfg.ConfigError(f"Port {panel.port()} cannot be used, probably because another program has it. Set {panel.PORT_ENV} to another one. ({e})") from e
     threading.Thread(target=server.serve_forever, name="panel", daemon=True).start()
     log.info("The control panel is ready")
     try:
@@ -88,6 +88,7 @@ def _start() -> None:
 
 
 def open_panel(show=webbrowser.open) -> None:
+    panel.secret()  # a data folder that cannot be used shows here at once. Without it, the app has no log to give the reason in
     if not is_running():
         _start()
         deadline = time.monotonic() + START_SECONDS

@@ -16,6 +16,7 @@ import keyring.errors
 from .contract import is_local
 
 SERVICE = "email-sorter"
+HOME_ENV = "EMAIL_SORTER_HOME"  # the folder for everything the app keeps
 # For servers and containers, which have no credential store and often no easy way to edit a file.
 SETTINGS_ENV = "EMAIL_SORTER_CONFIG"  # the whole text of config.toml
 PASSWORD_ENV = "EMAIL_SORTER_GMAIL_PASSWORD"
@@ -46,14 +47,18 @@ IMPORTANCE = {
 
 
 def data_dir() -> Path:
-    base = os.environ.get("EMAIL_SORTER_HOME")
+    """The folder for everything the app keeps, made if needed. Raises ConfigError if that cannot be done."""
+    base = os.environ.get(HOME_ENV)
     if base:
         path = Path(base)
     elif os.name == "nt":
         path = Path(os.environ["LOCALAPPDATA"]) / "email-sorter"
     else:
         path = Path.home() / ".local" / "share" / "email-sorter"
-    path.mkdir(parents=True, exist_ok=True)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise ConfigError(f"The data folder {path} cannot be used: {e.strerror or e}. Make it available, or set {HOME_ENV} to another folder.") from e
     return path
 
 

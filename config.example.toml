@@ -1,4 +1,5 @@
-# Copied to %LOCALAPPDATA%\email-sorter\config.toml by the setup script.
+# Every setting. All but email and [modules] show the default. On a PC the app writes its own config.toml when you connect
+# Gmail, so this is only to look things up. On a server, copy it to config.toml and change the copy.
 
 email = "you@gmail.com"
 

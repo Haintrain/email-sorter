@@ -40,6 +40,7 @@ from .unsubscribe import ADDRESS
 from .watch import over_limit
 
 PORT = 47615
+PORT_ENV = "EMAIL_SORTER_PORT"
 # Browsers send every name under .localhost to this PC. A name of its own keeps the cookie away from other local servers.
 HOST = "email-sorter.localhost"
 COOKIE = "email-sorter"
@@ -75,7 +76,14 @@ class NotFound(Exception):
 
 
 def port() -> int:
-    return int(os.environ.get("EMAIL_SORTER_PORT") or PORT)
+    text = os.environ.get(PORT_ENV) or str(PORT)
+    try:
+        number = int(text)
+    except ValueError:
+        number = 0
+    if not 0 < number < 65536:
+        raise cfg.ConfigError(f"{PORT_ENV} must be a whole number from 1 to 65535, not {text!r}")
+    return number
 
 
 def secret() -> bytes:

@@ -69,7 +69,7 @@ Point the host at this repository's `Dockerfile`, choose a worker or background 
 variables above, and attach a disk at `/data`.
 
 To keep what the app learned on your PC, stop it there and copy `state.db` and `preferences.txt` from
-`%LOCALAPPDATA%\email-sorter` to `/data`. Without them it starts fresh, but leaves mail that already has labels alone.
+its [data folder](../README.md#change-the-data-folder-or-the-port) to `/data`. Without them it starts fresh, but leaves mail that already has labels alone.
 
 ## On a schedule instead
 

@@ -28,7 +28,9 @@ if ($Uninstall) {
     Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item $Shortcut -ErrorAction SilentlyContinue
-    Write-Host "Email Sorter no longer runs. Your settings remain in $env:LOCALAPPDATA\email-sorter"
+    # The same choice as data_dir() in config.py, which cannot be asked if .venv is broken or gone
+    $Data = if ($env:EMAIL_SORTER_HOME) { $env:EMAIL_SORTER_HOME } else { Join-Path $env:LOCALAPPDATA "email-sorter" }
+    Write-Host "Email Sorter no longer runs. Your settings remain in $Data"
     Write-Host "You can now delete this folder: $Repo"
     exit 0
 }
