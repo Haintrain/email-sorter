@@ -44,6 +44,31 @@ once, steps 2 and 6 still happen, and the full run is done when it is due.
 
 Pages and runs reach Gmail, the AIs and other outside services only through one layer. [MODULES.md](MODULES.md) explains it.
 
+## Terms of the services
+
+Each page was opened and read on 2 January 2027. Terms change, so read them again before changing how the app uses a service.
+
+| Service | Terms |
+|---|---|
+| Gmail | [Google Terms of Service](https://policies.google.com/terms) and [Gmail Program Policies](https://support.google.com/mail/answer/16734397) |
+| Claude Code, on a Claude plan | [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) for a personal plan, [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) for Team and Enterprise. Also the [Usage Policy](https://www.anthropic.com/legal/aup) and [Claude Code's own rules](https://code.claude.com/docs/en/legal-and-compliance) |
+| Claude, with an API key | [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) and [Usage Policy](https://www.anthropic.com/legal/aup) |
+| Codex, on a ChatGPT plan | [Terms of Use](https://openai.com/policies/row-terms-of-use/), or the [Europe Terms of Use](https://openai.com/policies/eu-terms-of-use/) in the EEA, Switzerland and the UK. [Services Agreement](https://openai.com/policies/services-agreement/) for a business plan |
+| Ollama | [Terms of Service](https://ollama.com/terms), and the [licence of the program](https://github.com/ollama/ollama/blob/main/LICENSE) |
+| Any OpenAI-compatible server | The terms of the service you pick apply. Read them before you connect it |
+
+The app or its documents name these as examples of the last row:
+
+| Example | Terms |
+|---|---|
+| OpenAI, with an API key | [Services Agreement](https://openai.com/policies/services-agreement/) |
+| Gemini | [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) |
+| OpenRouter | [Terms of Service](https://openrouter.ai/terms), and those of the model you choose there |
+| LM Studio | [App Terms](https://lmstudio.ai/app-terms) |
+| Jan | [Licence](https://github.com/janhq/jan/blob/main/LICENSE) |
+
+A model that runs on your own computer also has a licence of its own.
+
 ## Safety
 
 - Email text is written by strangers. The AI gets it with no way to run commands, read files or go online, and can only answer with a type, an importance
