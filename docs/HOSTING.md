@@ -92,7 +92,8 @@ folder in `EMAIL_SORTER_HOME`.
 - **When a full run is due,** it sorts what is new and stops. Otherwise it only connects to Gmail to learn from labels you changed and
   tidy mail you have read, which uses no AI. So the host can wake it every hour.
 - **To sort more often,** lower `min_hours_between_runs`. Once `daily_tokens` is used up, or after
-  your AI refuses, such as at a usage limit, only one full run a day goes ahead. This needs the disk. `run --force` does not wait.
+  your AI refuses, such as at a usage limit, only one full run a day goes ahead, and one more when
+  the AI's limit ends, if its service said when. This needs the disk. `run --force` does not wait.
 - **While paused** with `email-sorter pause`, it stops straight away. `run --force` still sorts once.
 - **Without a disk** every start is a full run, and [much is forgotten](#what-to-give-it) in between. Woken every hour, it would repeat a
   refused request every hour, which can get an account warned or blocked. So give it a disk if it runs more than once a day.

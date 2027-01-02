@@ -34,7 +34,7 @@ def sort_arrivals(box: MailBox, state: State, config: Config, tried: set[int], a
         log.info("Daily token limit reached, so %d new emails wait for the daily run", len(waiting))
         return False
     if state.get_meta("ai_refused"):
-        log.info("The AI refused earlier, so %d new emails wait for the daily run", len(waiting))
+        log.info("The AI refused earlier, so %d new emails wait", len(waiting))
         return False
     batch = waiting[: config.ai.batch_size]
     try:
@@ -84,7 +84,7 @@ def stay(box: MailBox, state: State, address: str, tried: set[int], working, pau
             next_tidy = 0.0
         asked, paused = state.take("sort"), state.is_paused()
         if asked:
-            state.set_meta("ai_refused", "")  # the user wants it tried again
+            state.forget_ai_refusal()  # the user wants it tried again
         if asked or (not paused and full_run_due(state, config)):
             with busy(state, "Sorting your mail"):
                 run(box, state, config, ask=ask)

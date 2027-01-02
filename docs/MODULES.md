@@ -103,7 +103,8 @@ A program outside the app cannot connect yet: the panel's `/api` only answers a 
 - Say truthfully in `gets` and `goes_to` what it receives and where that goes. It gets nothing until the user allows it.
 - Never look for keys or passwords other than the ones you are given.
 - Raise `AIRefused` or `MailRefused` when a service says no: a wrong password, a security check, a limit. The app then stops
-  asking. Raise `AIError` or `MailLost` for trouble that may pass.
+  asking. If the service says when its limit ends, pass that time as `AIRefused(text, until)`, and the app tries once after it.
+  Never guess a time. Raise `AIError` or `MailLost` for trouble that may pass.
 - Never work around a refusal.
 
 ## Permissions

@@ -47,6 +47,7 @@ The reasons behind the design are in `docs/PLAN.md`. Since then:
 | 2 Jan 2027 | Gmail, each AI, one-click unsubscribing and the junk list are modules behind one layer | One can change, fail or go without the others |
 | 2 Jan 2027 | Nothing is allowed until the user says so, except what earlier settings already used | An update must not stop a working installation |
 | 2 Jan 2027 | After a refused Gmail sign-in, wait for the user, apart from one try each time `app` or `watch` starts. After a refusal by an AI, wait for the next daily run, also when Gmail fails later in the same run and it is repeated | Repeating a refused request can get an account warned or blocked |
+| 2 Jan 2027 | When an AI's service says when its limit ends, try once after that time. If that is refused too, wait for the next daily run | A limit often ends within hours, and the service itself named the time, so this is not repeating a refused request |
 | 2 Jan 2027 | At most 50 unsubscribes in 24 hours, 2 to 8 seconds apart | The same |
 | 2 Jan 2027 | Importing pauses sorting | The other computer may still be sorting the same mail |
 | 2 Jan 2027 | Windows Task Scheduler is used only so that nothing has to be hosted. It wakes the app, and the app decides from its own settings whether a run is due | A server, a container or a cloud schedule can take over with one command |
@@ -67,6 +68,8 @@ credential store. Gmail is reached over IMAP with an app password.
 
 - Google could end app passwords. The mail module would then need Google's own sign-in.
 - Whether an AI program reports a refusal is read from its message, so a new wording could be taken for a passing fault.
+  The time a limit ends is read the same way. If the wording is unknown, the app waits for the daily run. Claude Code's wording for the
+  5-hour limit is a real one. Those for its weekly limit and for Codex come from other people's reports.
 - Old mail cannot be restored from an export: it only holds what the app knows about mail.
 
 ## Next steps

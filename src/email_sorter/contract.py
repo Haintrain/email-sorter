@@ -92,7 +92,14 @@ class BadReply(AIError):
 
 
 class AIRefused(AIError):
-    """The AI's service said no: not signed in, a limit reached, or too many requests."""
+    """The AI's service said no: not signed in, a limit reached, or too many requests.
+
+    `until` is when the service said that its limit ends, as a Unix time, or None if it did not say.
+    """
+
+    def __init__(self, text: str, until: float | None = None):
+        super().__init__(text)
+        self.until = until
 
 
 class RequestFailed(Exception):

@@ -169,7 +169,16 @@ class State:
         self.set_meta("paused", "1" if paused else "")
         if not paused:
             self.set_meta("mail_refused", "")
-            self.set_meta("ai_refused", "")
+            self.forget_ai_refusal()
+
+    def forget_ai_refusal(self) -> None:
+        """The AI may be asked again."""
+        self.set_meta("ai_refused", "")
+        self.set_meta("ai_again_at", "")
+
+    def ai_again_at(self) -> float | None:
+        """When an AI that refused is tried again, if its service said when the limit ends. None: at the next daily run."""
+        return float(self.get_meta("ai_again_at") or 0) or None
 
     def record_usage(self, emails: int, input_: int, output: int) -> None:
         with self.db:

@@ -139,12 +139,20 @@ async function control(button, action) {
 async function refreshStatus() {
   status = await api("status");
   drawRail();
+  document.getElementById("problem")?.replaceWith(problemNote());
 }
 
 async function refreshMail() {
   if (!status.gmail) return;
   news = await api("mail");
   drawRail();
+}
+
+function problemNote() {
+  if (!status.problem) return h("div", { id: "problem", hidden: true });
+  const time = status.ai_again && !status.paused && date(status.ai_again, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return h("div", { id: "problem", class: "note error" }, h("span", {}, `Last problem: ${status.problem}`,
+    time ? h("br") : null, time ? `The app tries again by itself after ${time}. To try now, press Sort now.` : null));
 }
 
 // --- mail --------------------------------------------------------------------------------------
@@ -156,7 +164,7 @@ async function mailPage() {
   const type = h("select", { "aria-label": "Type", onchange: () => { onlyType = type.value; drawMail(); } },
     h("option", { value: "" }, "All types"), status.types.map((name) => h("option", { value: name, selected: name === onlyType }, name)));
   page("New mail", "",
-    status.problem ? h("div", { class: "note error" }, h("span", {}, `Last problem: ${status.problem}`)) : null,
+    problemNote(),
     status.ai_problem ? h("div", { class: "note" }, h("span", {}, status.ai_problem), h("a", { class: "button", href: "#/settings" }, "Settings")) : null,
     h("div", { class: "filter" }, h("p", { class: "soft", id: "about-new" }, "Not opened yet. Click an email to open it in Gmail."), type),
     rows);
@@ -454,7 +462,7 @@ async function activityPage() {
   const problems = data.log.filter((line) => / (WARNING|ERROR) /.test(line)).length;
   page("Activity", `Last full run: ${status.last_run ? date(status.last_run, { dateStyle: "medium", timeStyle: "short" }) : "never"}`,
     ...[
-      status.problem ? h("div", { class: "note error" }, h("span", {}, `Last problem: ${status.problem}`)) : null,
+      problemNote(),
       card("AI use",
         h("p", {}, h("strong", {}, `${number(data.day.tokens)} tokens`), ` for ${many(data.day.emails, "email")} in the last 24 hours${data.limit ? `, of ${number(data.limit)} allowed` : ""}`),
         data.limit ? h("progress", { max: data.limit, value: Math.min(data.day.tokens, data.limit), "aria-label": "Share of the daily limit used" }) : null,
