@@ -287,3 +287,7 @@ On Windows there is nothing to package: **Install** sets it up from this folder.
 
 [PROJECT.md](PROJECT.md) has the current state and what comes next, [docs/PLAN.md](docs/PLAN.md) the design, and
 [docs/MODULES.md](docs/MODULES.md) how to add a connection.
+
+## Licence
+
+[MIT](LICENSE). You can use, change and share the code, as long as you keep the copyright notice.
