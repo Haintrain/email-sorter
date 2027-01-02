@@ -229,13 +229,17 @@ def cmd_watch(args) -> int:
 
 def cmd_app(args) -> int:
     start_logging()
-    return app.serve()
+    try:
+        return app.serve()
+    except (cfg.ConfigError, MailError, AIError, OSError) as e:
+        log.error("%s", e)  # the scheduled task has no window, so the log is the only place to see it
+        return 1
 
 
 def cmd_open(args) -> int:
     try:
         app.open_panel()
-    except cfg.ConfigError as e:
+    except (cfg.ConfigError, OSError) as e:
         if sys.stderr or os.name != "nt":
             raise
         import ctypes  # started from the Start menu, so there is no window to print in

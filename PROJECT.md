@@ -14,8 +14,12 @@ Out of scope: reading or writing mail in the app, deleting mail, and closing acc
 Version 0.7.0. Sorting on arrival or once a day, control panel, statistics, unsubscribing, all-time junk mail page, hosting in
 a container, modules with permissions, and export and import all work.
 
+If the port or the data folder cannot be used, the app names it and the setting that changes it: in the log for the port, and in a
+message from the Start menu for the folder. Tried on Windows with a taken port and a missing drive.
+
 Not tested with 0.7.0: a real Gmail account, real AI services, and updating a real installation from 0.6.0. The tests
-use made-up mail and servers, on Windows and Linux.
+use made-up mail and servers, on Windows and Linux. Also not tested: setting `EMAIL_SORTER_HOME` or `EMAIL_SORTER_PORT` for the
+installed Windows task, and moving the data folder by the steps in the README.
 
 ## Where things are
 
