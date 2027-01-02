@@ -4,8 +4,9 @@ import pytest
 from test_run import FakeBox, everything_is, mail
 
 from email_sorter import config as cfg
+from email_sorter import run as r
 from email_sorter import watch as w
-from email_sorter.contract import INBOX, AIError, AIRefused, MailRefused, Reply
+from email_sorter.contract import INBOX, AIError, AIRefused, MailLost, MailRefused, Reply
 from email_sorter.state import State
 
 
@@ -181,6 +182,26 @@ def test_after_a_refusal_the_ai_is_left_alone_until_the_user_asks(state):
     seen = []
     go(box, state, lambda: box.receive(mail(2)), lambda: (seen.append(len(asked)), state.ask("sort")), ask=ask)
     assert seen == [1] and len(asked) == 2 and state.is_sorted(1001) and state.is_sorted(1002)
+
+
+def test_an_ai_that_refused_is_not_asked_again_when_gmail_breaks_off_the_run(state, monkeypatch):
+    box, asked, scans = WatchedBox([mail(1)]), [], []
+    state.set_meta("history_at", str(time.time()))
+    state.set_meta("last_success", "0")  # a full run is due
+
+    def ask(prompt, schema):
+        asked.append(prompt)
+        raise AIRefused("usage limit reached")
+
+    def scan(*_):
+        scans.append(len(asked))
+        if len(scans) == 1:
+            raise MailLost("Gmail closed the connection")
+
+    monkeypatch.setattr(r, "scan", scan)
+    pauses = go(box, state, lambda: None, lambda: state.ask("sort"), ask=ask)
+    assert pauses == [30, 60, 60]  # tried again after half a minute, and done
+    assert scans == [1, 1, 2] and float(state.get_meta("last_success"))  # only Sort now asked again
 
 
 def test_a_refused_sign_in_is_not_tried_again_by_itself(state):

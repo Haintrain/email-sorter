@@ -52,6 +52,12 @@ def full_run_due(state: State, config: Config) -> bool:
     return is_due(state, max(hours, DAILY_HOURS) if once_a_day else hours)
 
 
+def refused_this_run(state: State) -> bool:
+    """Whether this full run is being repeated because Gmail failed after the AI refused. After a day the AI is asked again."""
+    at = float(state.get_meta("run_refused_at") or 0)
+    return bool(state.get_meta("ai_refused")) and time.time() - at < DAILY_HOURS * 3600
+
+
 def labels_to_verdict(labels: set[str], categories: Categories) -> tuple[str, str] | None:
     """The type and importance shown in Gmail, if there is exactly one of each."""
     types = [t for t in categories.types if f"Type/{t}" in labels]
@@ -114,7 +120,7 @@ def unhide(box: MailBox, state: State, still: Config | None = None) -> int:
 
 
 def tidy(box: MailBox, state: State, config: Config) -> None:
-    """The part of a run that needs no AI, so it can happen at every start of the scheduled task."""
+    """The part of a run that needs no AI, so it can happen at every start, also when no full run is due. Not while paused."""
     metas = box.meta(box.search(Query(newer_than=config.run.lookback_days)))
     learned = learn(metas, state, config.categories)
     if learned:
@@ -326,11 +332,15 @@ def run(box: MailBox, state: State, config: Config, *, dry_run: bool = False, as
     tidy(box, state, config)
     failed = None
     try:
-        counts = sort_mail(box, state, config, ask=ask)
-        state.set_meta("ai_refused", "")
-        log.info("Sorted: %s", ", ".join(f"{n} {level}" for level, n in sorted(counts.items())) or "nothing new")
+        if refused_this_run(state):
+            log.info("The AI refused earlier, so new emails wait for the next daily run")
+        else:
+            counts = sort_mail(box, state, config, ask=ask)
+            state.set_meta("ai_refused", "")
+            log.info("Sorted: %s", ", ".join(f"{n} {level}" for level, n in sorted(counts.items())) or "nothing new")
     except AIRefused as e:
         note_refusal(state, e)
+        state.set_meta("run_refused_at", str(time.time()))
     except AIError as e:  # the rest of the run does not need an AI
         failed = e
         if time.time() - float(state.get_meta("history_at") or 0) < 3600:
@@ -342,9 +352,10 @@ def run(box: MailBox, state: State, config: Config, *, dry_run: bool = False, as
     if failed:
         raise failed
     state.set_meta("last_success", str(time.time()))
+    state.set_meta("run_refused_at", "")  # the next full run asks again
 
 
 def note_refusal(state: State, error: AIRefused) -> None:
     """The AI's service said no. New mail now waits for the daily run, so it is asked once a day at most."""
-    log.warning("%s. The AI is left alone until the next daily run, or until you press Sort now", error)
+    log.warning("%s. The AI is left alone until the next daily run, or until you use Sort now or: email-sorter run --force", error)
     state.set_meta("ai_refused", str(error))

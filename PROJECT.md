@@ -19,7 +19,8 @@ message from the Start menu for the folder. Tried on Windows with a taken port a
 
 Not tested with 0.7.0: a real Gmail account, real AI services, and updating a real installation from 0.6.0. The tests
 use made-up mail and servers, on Windows and Linux. Also not tested: setting `EMAIL_SORTER_HOME` or `EMAIL_SORTER_PORT` for the
-installed Windows task, moving the data folder by the steps in the README, and `email-sorter run` from a real host's schedule.
+installed Windows task, moving the data folder by the steps in the README, `email-sorter run` from a real host's schedule, and
+`email-sorter pause` and `resume` in a real container or on a server.
 
 ## Where things are
 
@@ -42,7 +43,7 @@ The reasons behind the design are in `docs/PLAN.md`. Since then:
 | --- | --- | --- |
 | 2 Jan 2027 | Gmail, each AI, one-click unsubscribing and the junk list are modules behind one layer | One can change, fail or go without the others |
 | 2 Jan 2027 | Nothing is allowed until the user says so, except what earlier settings already used | An update must not stop a working installation |
-| 2 Jan 2027 | After a refused Gmail sign-in, wait for the user. After a refusal by an AI, ask once a day at most | Repeating a refused request can get an account warned or blocked |
+| 2 Jan 2027 | After a refused Gmail sign-in, wait for the user. After a refusal by an AI, ask once a day at most, also when Gmail fails later in that run and it is repeated | Repeating a refused request can get an account warned or blocked |
 | 2 Jan 2027 | At most 50 unsubscribes in 24 hours, 2 to 8 seconds apart | The same |
 | 2 Jan 2027 | Importing pauses sorting | The other computer may still be sorting the same mail |
 | 2 Jan 2027 | Windows Task Scheduler is used only so that nothing has to be hosted. It wakes the app, and the app decides from its own settings whether a run is due | A server, a container or a cloud schedule can take over with one command |
