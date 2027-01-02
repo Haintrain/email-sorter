@@ -29,9 +29,9 @@ installed Windows task, and moving the data folder by the steps in the README.
 | Design and reasons | `docs/PLAN.md` |
 | Modules | `docs/MODULES.md` |
 | Running on a server | `docs/HOSTING.md` |
-| Rule Check's exceptions | `.github/rule-check.toml` |
 | App data | `%LOCALAPPDATA%\email-sorter` on Windows, `~/.local/share/email-sorter` elsewhere, or the folder in `EMAIL_SORTER_HOME` |
 | Copies made before an upgrade or import | `backups` in the app data folder |
+| Rule Check's exceptions | `.github/rule-check.toml` |
 
 ## Decisions
 
@@ -44,8 +44,8 @@ The reasons behind the design are in `docs/PLAN.md`. Since then:
 | 2 Jan 2027 | After a refused Gmail sign-in, wait for the user. After a refusal by an AI, ask once a day at most | Repeating a refused request can get an account warned or blocked |
 | 2 Jan 2027 | At most 50 unsubscribes in 24 hours, 2 to 8 seconds apart | The same |
 | 2 Jan 2027 | Importing pauses sorting | The other computer may still be sorting the same mail |
-| 2 Jan 2027 | Each pull request runs Rule Check from `projects-main`, at a fixed version. Dependabot offers new ones monthly | It finds full paths, AI credit, missing files and broken links. A mistake in a newer version cannot break this project |
 | 2 Jan 2027 | MIT licence | Short and widely known. Others can reuse the code if they keep the copyright notice |
+| 2 Jan 2027 | Each pull request runs Rule Check from `projects-main`, at a fixed version. Dependabot offers new ones monthly | It finds full paths, AI credit, missing files and broken links. A mistake in a newer version cannot break this project |
 
 ## Design summary
 
