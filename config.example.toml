@@ -17,7 +17,7 @@ read_clears_urgent = true     # "1 Act now" becomes "2 Worth reading" once you h
 [watch]                       # for the app that stays running
 on_arrival = true             # false sorts once a day, which uses fewer tokens
 every_minutes = 1             # how often to look. Higher sorts more emails per question, which uses fewer tokens
-daily_tokens = 100000         # after this many in 24 hours, new mail waits for the daily run. 0 means no limit
+daily_tokens = 100000         # after this many in 24 hours, only the daily run goes ahead. 0 means no limit
 
 [ai]                          # `email-sorter ai` fills this in for you
 backend = "auto"              # "claude-code" (Claude plan), "codex" (ChatGPT plan), "api" (Claude API key),

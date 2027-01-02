@@ -33,11 +33,10 @@ from . import state as st
 from .classify import classify, try_ai
 from .contract import AIError, MailBox, MailError, MailLost, MailRefused, Query, is_local
 from .junk import junk
-from .run import labels_to_verdict, unsorted, unsubscribe_from
+from .run import labels_to_verdict, over_limit, unsorted, unsubscribe_from
 from .state import State
 from .stats import statistics
 from .unsubscribe import ADDRESS
-from .watch import over_limit
 
 PORT = 47615
 PORT_ENV = "EMAIL_SORTER_PORT"
@@ -225,7 +224,7 @@ class Panel:
         with self.state() as state:
             status = {
                 "version": version(),
-                "paused": state.get_meta("paused") == "1",
+                "paused": state.is_paused(),
                 "busy": state.get_meta("busy") or "",
                 "waiting": state.get_meta("ask:sort") == "1",
                 "last_run": float(state.get_meta("last_success") or 0) or None,
@@ -260,15 +259,14 @@ class Panel:
 
     def post_control(self, data) -> dict:
         action = data.get("action")
-        if action in ("sort", "resume"):  # the user wants it tried again, whatever was refused before
-            with self.state() as state:
+        if action == "sort":
+            with self.state() as state:  # the user wants it tried again, whatever was refused before
                 state.set_meta("mail_refused", "")
                 state.set_meta("ai_refused", "")
-        if action == "sort":
             self.nudge("sort")
         elif action in ("pause", "resume"):
             with self.state() as state:
-                state.set_meta("paused", "1" if action == "pause" else "")
+                state.set_paused(action == "pause")
             self.wake()
         else:
             raise NotFound("Unknown action")
@@ -488,7 +486,7 @@ class Panel:
             cfg.set_password(address_, password)
             if first:
                 with self.state() as state:
-                    state.set_meta("paused", "1")  # nothing is sorted until the user has seen how and says start
+                    state.set_paused(True)  # nothing is sorted until the user has seen how and says start
             # Pasting the password is the yes to opening the mailbox. Everything else is asked for when it is needed.
             cfg.write_settings(layer.allow_mail(text if not first else f"{text}\n[modules]\nallowed = []\n"))
             with self.state() as state:

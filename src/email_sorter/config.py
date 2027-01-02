@@ -22,6 +22,8 @@ SETTINGS_ENV = "EMAIL_SORTER_CONFIG"  # the whole text of config.toml
 PASSWORD_ENV = "EMAIL_SORTER_GMAIL_PASSWORD"
 KEY_ENV = "EMAIL_SORTER_API_KEY"
 
+DAILY_HOURS = 20  # a full run this long after the last one counts as the daily run
+
 # The defaults. [types] and [importance] in config.toml replace them.
 TYPES = {
     "Personal": "written by a real person to the user",
@@ -64,7 +66,7 @@ def data_dir() -> Path:
 
 @dataclass
 class RunConfig:
-    min_hours_between_runs: float = 20
+    min_hours_between_runs: float = DAILY_HOURS
     lookback_days: int = 14
     max_emails: int = 200
     archive_noise: bool = False

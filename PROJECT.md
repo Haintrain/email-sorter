@@ -46,6 +46,8 @@ The reasons behind the design are in `docs/PLAN.md`. Since then:
 | 2 Jan 2027 | At most 50 unsubscribes in 24 hours, 2 to 8 seconds apart | The same |
 | 2 Jan 2027 | Importing pauses sorting | The other computer may still be sorting the same mail |
 | 2 Jan 2027 | Windows Task Scheduler is used only so that nothing has to be hosted. It wakes the app, and the app decides from its own settings whether a run is due | A server, a container or a cloud schedule can take over with one command |
+| 2 Jan 2027 | `email-sorter pause` and `resume` do what the buttons do, and `email-sorter run` follows the pause | A server has no control panel, and its memory can arrive paused |
+| 2 Jan 2027 | Past the daily token limit or after a refusal by an AI, one full run a day still goes ahead, in the app and from a schedule. More frequent ones wait | A frequent schedule cannot run up costs or repeat a refused request, and a daily one never skips a day |
 | 2 Jan 2027 | MIT licence | Short and widely known. Others can reuse the code if they keep the copyright notice |
 | 2 Jan 2027 | Each pull request runs Rule Check from `projects-main`, at a fixed version. Dependabot offers new ones monthly | It finds full paths, AI credit, missing files and broken links. A mistake in a newer version cannot break this project |
 
@@ -79,7 +81,3 @@ Possible later:
 ## Open questions
 
 - Should mail older than three weeks be archived regularly, or only when asked?
-- Should there be `email-sorter pause` and `resume` commands? Only the control panel has those buttons, so a server whose memory was copied or
-  imported while paused cannot be started again from there.
-- Should `email-sorter run` also respect the pause and `daily_tokens`? Now only the app that stays running respects the pause, and the limit
-  only holds back sorting on arrival, never a full run.

@@ -145,6 +145,16 @@ class State:
         with self.db:
             self.db.execute("DELETE FROM hidden WHERE msgid = ?", (msgid,))
 
+    def is_paused(self) -> bool:
+        return self.get_meta("paused") == "1"
+
+    def set_paused(self, paused: bool) -> None:
+        """A pause lasts until it is ended, also after a restart or an update. Ending it tries again what was refused."""
+        self.set_meta("paused", "1" if paused else "")
+        if not paused:
+            self.set_meta("mail_refused", "")
+            self.set_meta("ai_refused", "")
+
     def record_usage(self, emails: int, input_: int, output: int) -> None:
         with self.db:
             self.db.execute("INSERT INTO usage VALUES (?, ?, ?, ?)", (time.time(), emails, input_, output))
