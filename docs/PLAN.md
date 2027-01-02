@@ -3,27 +3,26 @@
 ## Goal
 
 Keep a very full Gmail inbox usable without daily effort: every new email sorted by type and importance, and fewer
-emails arriving from services that are not used. It should run by itself, about once a day or as
-mail arrives, on the PC or on a server.
+emails arriving from services that are not used. It should run by itself, on the PC or on a server.
+[Scheduled runs](../README.md#scheduled-runs) has the times and settings.
 
 ## How a run works
 
-1. Something starts it, such as a schedule. If a full run finished in the
-   last 20 hours, it only does step 2, so a failed run is retried the same day and a missed day is caught up.
+1. Something starts it, such as a schedule. If a full run is not due yet, it only does step 2, so a failed run is retried the same day and a missed day is caught up.
 2. It learns from labels you changed since the last run, and clears "Act now" from mail you have read.
 3. It reads inbox mail from the last 14 days that it has not sorted, without marking it as read.
 4. The chosen AI sorts it in batches of 25. Answers outside the lists in the settings are dropped and retried next time.
 5. The app adds the labels.
 6. It counts mail per sender over 180 days and suggests senders to unsubscribe from.
 
-That is the schedule for the `run` command. With `app`, which Install.cmd sets up, or `watch` on a server, the app stays connected instead. Every minute it asks Gmail for news, which uses no AI. New mail is sorted at
+That is the schedule for the `run` command. With `app`, which Install.cmd sets up, or `watch` on a server, the app stays connected instead. It keeps asking Gmail for news, which uses no AI. New mail is sorted at
 once, steps 2 and 6 still happen, and the full run is done when it is due.
 
 ## Decisions
 
 | Question | Choice | Why |
 |---|---|---|
-| Where it runs | On the PC, from Task Scheduler. Or in a container | The PC keeps mail between it, Gmail and the chosen AI. A server also works while the PC is off |
+| Where it runs | On the PC, from Task Scheduler. Or in a container | The PC keeps mail between it, Gmail and the chosen AI, and nothing has to be hosted. A server also works while the PC is off |
 | Summaries | One line per email, in the same question as the sorting | Costs only the words of the summary. The mail is not sent twice |
 | Noticing new mail | Ask Gmail over the open connection once a minute | No Google Cloud project or public address needed, a dead connection shows within a minute, and mail that arrives together shares one question |
 | Cost of sorting on arrival | A daily token limit, fewer corrections shown with small batches, and one try per email | One email alone costs about four times its share of a full batch |

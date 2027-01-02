@@ -5,8 +5,9 @@ program that connects out to Gmail and to your AI. Any host that runs a containe
 "worker" or "background service". A host that only starts programs for web requests does not fit, except
 [on a schedule](#on-a-schedule-instead). The control panel does not run there: it is only for the PC it is installed on.
 
-Run it in **one place only**. When you move it to a server, run **Uninstall** on your
-PC, or press *Pause* in its control panel, or both will pay for sorting the same mail.
+Run it in **one place only**, or each place will pay for sorting the same mail. When you move it to a server, run **Uninstall** on your PC.
+
+[Scheduled runs](../README.md#scheduled-runs) in the README lists what runs by itself, when, and how to change or pause it, on a server too.
 
 ## What to give it
 
@@ -68,13 +69,23 @@ docker compose exec email-sorter email-sorter tell "Mail from my landlord is 1 A
 Point the host at this repository's `Dockerfile`, choose a worker or background service with one instance, set the
 variables above, and attach a disk at `/data`.
 
-To keep what the app learned on your PC, stop it there and copy `state.db` and `preferences.txt` from
+To keep what the app learned on your PC, run **Uninstall** there and copy `state.db` and `preferences.txt` from
 its [data folder](../README.md#change-the-data-folder-or-the-port) to `/data`. Without them it starts fresh, but leaves mail that already has labels alone.
+
+If sorting is paused on the PC, press *Resume* before you uninstall. The pause is saved in `state.db`, and a server has no button to end it.
 
 ## On a schedule instead
 
-If your host offers scheduled jobs, `email-sorter run` in place of `watch` sorts what is new and stops. It does nothing
-if the last full run was under `min_hours_between_runs` ago, so lower that, or use `run --force`, for a job that runs more often.
+If your host offers scheduled jobs, use `email-sorter run` in place of `watch`. This one command works from any schedule, in the container or
+with the app installed by `pip install ".[api]"`. Give it the same settings, secrets and disk as above. Outside the container, name the data
+folder in `EMAIL_SORTER_HOME`.
+
+- **When a full run is due,** it sorts what is new and stops. Otherwise it only connects to Gmail to learn from labels you changed and
+  tidy mail you have read, which uses no AI. So the host can wake it every hour.
+- **To sort more often,** lower `min_hours_between_runs`. `daily_tokens` does not limit `run`, but `max_emails` does.
+- **Without a disk** it does not know when it last ran, so every start is a full run. It also forgets a refused
+  sign-in and would try it again each time, so give it a disk if it runs often.
+- **If Gmail refuses the sign-in,** it does not try again by itself. Correct the password, then run `email-sorter run --force` once.
 
 ## What changes for your privacy
 
